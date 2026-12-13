@@ -17,7 +17,7 @@ _面向中英文混排的克制型 Obsidian 排版与写作输入插件。_
 
 </div>
 
-[img/cover.svg]
+![Faircopy（清稿）：面向中英文混排的克制排版与写作输入。概念插画，非插件截图。](img/cover.svg)
 
 Faircopy（清稿）负责处理中英文混排 Markdown 笔记里的日常细节——中英文间距、全角标点、标题与块级空行、列表、中文双宽表格对齐、脚注以及安静的输入助手——而不把写作界面变成布满几十个开关的控制台。
 
@@ -59,6 +59,8 @@ npm run install:vault
 
 [MIT](LICENSE)。
 
-## 更多项目
+## 书桌系列
 
-[Scriptorium](https://github.com/ouatis/obsidian-scriptorium)（Obsidian 长文阅读与写作主题） · [Desk Lamp](https://github.com/ouatis/obsidian-desklamp)（Obsidian 写作聚焦插件） · [Collate](https://github.com/ouatis/obsidian-bigao)（Obsidian 并排对照与差异高亮插件） · [Skill Switchboard](https://github.com/ouatis/obsidian-skill-switchboard)（Agent Skills 跨运行时分发插件） · [SIGIL](https://github.com/ouatis/hugo-theme-sigil)（极简 Hugo 博客主题） · [全部项目](https://ouatis.com/projects/)
+属于 SigiL 的**书桌系列**——遵循 [Desk over panel](https://ouatis.com/2026/11/desk-over-panel/)（英文）的克制工具群，每件只做一件事、均可独立使用。
+
+[Scriptorium](https://github.com/ouatis/obsidian-scriptorium)（Obsidian 长文读写主题） · [SIGIL](https://github.com/ouatis/hugo-theme-sigil)（极简 Hugo 主题） · [Desk Lamp](https://github.com/ouatis/obsidian-desklamp)（Obsidian 写作聚焦插件） · [Collate](https://github.com/ouatis/obsidian-bigao)（Obsidian 原生分屏审校插件） · [Skill Switchboard](https://github.com/ouatis/obsidian-skill-switchboard)（Obsidian 技能维护与分发插件） · [全部项目](https://ouatis.com/projects/) · [hi@ouatis.com](mailto:hi@ouatis.com)

@@ -17,7 +17,7 @@ _Quiet CJK-aware Markdown formatting and writing input for Obsidian._
 
 </div>
 
-[img/cover.svg]
+![Faircopy: quiet CJK-aware Markdown formatting and writing input. Concept illustration, not a plugin screenshot.](img/cover.svg)
 
 Faircopy handles the repetitive craft of mixed CJK and Latin Markdown notes — spacing, fullwidth punctuation, headings, lists, double-width table alignment, footnotes, and quiet typing helpers — without turning your editor into a forty-toggle control panel.
 
@@ -60,6 +60,8 @@ npm run install:vault
 
 [MIT](LICENSE).
 
-## More from SigiL
+## Desk Series
 
-[Scriptorium](https://github.com/ouatis/obsidian-scriptorium) (Obsidian long-form theme) · [Desk Lamp](https://github.com/ouatis/obsidian-desklamp) (Obsidian focus-mode plugin) · [Collate](https://github.com/ouatis/obsidian-bigao) (Obsidian side-by-side diff plugin) · [Skill Switchboard](https://github.com/ouatis/obsidian-skill-switchboard) (Agent Skills sync plugin) · [SIGIL](https://github.com/ouatis/hugo-theme-sigil) (Minimal Hugo blog theme) · [All projects](https://ouatis.com/en/projects/)
+Part of SigiL's **Desk Series** — quiet instruments built under [Desk over panel](https://ouatis.com/2026/11/desk-over-panel/). Each tool does one job and works independently.
+
+[Scriptorium](https://github.com/ouatis/obsidian-scriptorium) (Obsidian reading & writing theme) · [SIGIL](https://github.com/ouatis/hugo-theme-sigil) (Minimal Hugo theme) · [Desk Lamp](https://github.com/ouatis/obsidian-desklamp) (Obsidian focus-mode plugin) · [Collate](https://github.com/ouatis/obsidian-bigao) (Obsidian split-view proofreading plugin) · [Skill Switchboard](https://github.com/ouatis/obsidian-skill-switchboard) (Obsidian Agent Skills sync plugin) · [All projects](https://ouatis.com/en/projects/) · [hi@ouatis.com](mailto:hi@ouatis.com)

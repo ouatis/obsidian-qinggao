@@ -17,7 +17,7 @@ _CJK と欧文の混植 Markdown を静かに整える、控えめな Obsidian �
 
 </div>
 
-[img/cover.svg]
+![Faircopy（清稿）：日中英混植の控えめな Markdown 整形と執筆入力。概念イラスト（プラグインのスクリーンショットではありません）。](img/cover.svg)
 
 Faircopy（清稿）は、CJK と欧文が混じる Markdown ノートの細かな手作業——文字間スペース、全角約物、見出し・段落の空行、リスト、全角幅を考慮したテーブル整列、脚注、そして控えめな入力補助——を、控えめな設定のまま引き受けるプラグインです。
 
@@ -59,6 +59,8 @@ npm run install:vault
 
 [MIT](LICENSE)。
 
-## その他のプロジェクト
+## デスクシリーズ
 
-[Scriptorium](https://github.com/ouatis/obsidian-scriptorium)（長文読書・執筆向け Obsidian テーマ） · [Desk Lamp](https://github.com/ouatis/obsidian-desklamp)（Obsidian 執筆フォーカスプラグイン） · [Collate](https://github.com/ouatis/obsidian-bigao)（Obsidian 並べて比較する差分プラグイン） · [Skill Switchboard](https://github.com/ouatis/obsidian-skill-switchboard)（Agent Skills 同期・配布プラグイン） · [SIGIL](https://github.com/ouatis/hugo-theme-sigil)（ミニマルな Hugo ブログテーマ） · [プロジェクト一覧](https://ouatis.com/ja/projects/)
+SigiL の**デスクシリーズ**の一部です。[Desk over panel](https://ouatis.com/2026/11/desk-over-panel/)（英語）の設計思想に沿い、いずれも単体で動作します。
+
+[Scriptorium](https://github.com/ouatis/obsidian-scriptorium)（Obsidian 長文テーマ） · [SIGIL](https://github.com/ouatis/hugo-theme-sigil)（ミニマルな Hugo テーマ） · [Desk Lamp](https://github.com/ouatis/obsidian-desklamp)（Obsidian 執筆フォーカスプラグイン） · [Collate](https://github.com/ouatis/obsidian-bigao)（Obsidian 分割校正プラグイン） · [Skill Switchboard](https://github.com/ouatis/obsidian-skill-switchboard)（Obsidian スキル管理・配布プラグイン） · [プロジェクト一覧](https://ouatis.com/ja/projects/) · [hi@ouatis.com](mailto:hi@ouatis.com)
