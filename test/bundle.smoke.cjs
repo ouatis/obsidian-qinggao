@@ -54,15 +54,18 @@ t('keeps CodeMirror external rather than bundling it', () => {
   }
 });
 
-t('registers exactly the 16 core commands on onload', async () => {
+t('registers exactly the 16 core commands and Phosphor ribbon icon on onload', async () => {
   const commands = [];
+  const ribbons = [];
   const plugin = new PluginClass(
     { workspace: { on: () => ({}) } },
     manifest,
   );
   plugin.addCommand = (cmd) => commands.push(cmd.id);
+  plugin.addRibbonIcon = (icon) => ribbons.push(icon);
   await plugin.onload();
   assert.equal(commands.length, 16, `expected 16 commands, got ${commands.length}: ${commands.join(', ')}`);
+  assert.deepEqual(ribbons, ['faircopy-format']);
   assert.ok(commands.includes('format-document'));
   assert.ok(commands.includes('sort-yaml-keys'));
   assert.ok(commands.includes('footnote-navigate'));

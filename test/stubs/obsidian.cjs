@@ -61,6 +61,7 @@ module.exports = {
   Notice,
   MarkdownView,
   getLanguage: () => 'en',
+  addIcon: () => {},
   parseYaml: () => ({}),
   stringifyYaml: () => '',
   editorInfoField: null,
