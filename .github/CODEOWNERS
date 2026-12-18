@@ -1,0 +1,7 @@
+# Protect verification, CI, review policy, lint rules, and release manifest
+/.github/                  @ouatis
+/REVIEW.md                 @ouatis
+/package.json              @ouatis
+/manifest.json             @ouatis
+/eslint.config.mjs         @ouatis
+/test/                     @ouatis
