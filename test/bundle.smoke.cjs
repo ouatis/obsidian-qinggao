@@ -5,7 +5,7 @@ const Module = require('node:module');
 
 const PROJECT = path.join(__dirname, '..');
 const manifest = JSON.parse(fs.readFileSync(path.join(PROJECT, 'manifest.json'), 'utf8'));
-const BUNDLE = process.env.QG_BUNDLE ?? process.env.JY_BUNDLE ?? path.resolve(PROJECT, 'main.js');
+const BUNDLE = process.env.QG_BUNDLE ?? path.resolve(PROJECT, 'main.js');
 const src = fs.readFileSync(BUNDLE, 'utf8');
 
 const externals = {
@@ -27,21 +27,10 @@ cjsModule._compile(src, BUNDLE);
 const mod = cjsModule.exports;
 const PluginClass = mod.default ?? mod;
 
-let pass = 0;
-let fail = 0;
+const tests = [];
 function t(name, fn) {
-  try {
-    fn();
-    pass += 1;
-    console.log('  ok   ' + name);
-  } catch (e) {
-    fail += 1;
-    console.log('  FAIL ' + name + '\n       ' + String(e.message).split('\n')[0]);
-  }
+  tests.push([name, fn]);
 }
-
-console.log('Faircopy — shipped-bundle smoke test');
-console.log('artifact: ' + BUNDLE + '\n');
 
 t('bundle loads and exports a plugin class with onload', () => {
   assert.equal(typeof PluginClass, 'function');
@@ -95,9 +84,9 @@ t('migrates legacy easyTyping: false to typingHelper: false cleanly', async () =
   ]);
 });
 
-// 0.5.1 had a cjkInnerSpace toggle that defaulted to true, and its saved data
-// still carries that value. The new setting is off by default and must not
-// pick it up, so it lives under a different key.
+// An earlier build had a cjkInnerSpace toggle that defaulted to true, and its
+// saved data still carries that value. The new setting is off by default and
+// must not pick it up, so it lives under a different key.
 t('ignores a legacy cjkInnerSpace value and keeps CJK inner spaces by default', async () => {
   const plugin = new PluginClass(
     { workspace: { on: () => ({}) } },
@@ -132,8 +121,10 @@ t('ships bilingual strings without private vault leaks', () => {
   }
 });
 
-t('ships LICENSE and community-compliant manifest metadata', () => {
+t('ships LICENSE, NOTICE, Phosphor MIT banner, and community-compliant manifest metadata', () => {
   assert.ok(fs.existsSync(path.join(PROJECT, 'LICENSE')), 'MIT LICENSE file must exist');
+  assert.ok(fs.existsSync(path.join(PROJECT, 'NOTICE.md')), 'NOTICE.md file must exist');
+  assert.match(src, /Phosphor "text-t" \(regular\) — MIT/);
   assert.ok(
     !/^(faircopy|inkstone)\b/i.test(manifest.description),
     'manifest description should not repeat plugin name',
@@ -150,5 +141,21 @@ t('bundle stays lean (< 50KB)', () => {
   console.log(`       (${kb.toFixed(1)}KB)`);
 });
 
-console.log(`\n${pass} passed, ${fail} failed`);
-if (fail > 0) process.exit(1);
+(async () => {
+  console.log('Faircopy — shipped-bundle smoke test');
+  console.log('artifact: ' + BUNDLE + '\n');
+  let pass = 0;
+  let fail = 0;
+  for (const [name, fn] of tests) {
+    try {
+      await fn();
+      pass += 1;
+      console.log('  ok   ' + name);
+    } catch (e) {
+      fail += 1;
+      console.log('  FAIL ' + name + '\n       ' + String(e.message).split('\n')[0]);
+    }
+  }
+  console.log(`\n${pass} passed, ${fail} failed`);
+  if (fail > 0) process.exit(1);
+})();

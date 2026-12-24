@@ -1,19 +1,16 @@
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const project = path.join(here, "..");
-const candidates = [
-	path.join(os.homedir(), "Documents", "JARDIN"),
-	"D:/JARDIN",
-];
-const defaultVault =
-	candidates.find((dir) =>
-		fs.existsSync(path.join(dir, ".obsidian", "appearance.json")),
-	) ?? candidates[0];
-const vault = process.argv[2] ?? process.env.QG_VAULT ?? process.env.JY_VAULT ?? defaultVault;
+const vault = process.argv[2] ?? process.env.QG_VAULT;
+if (!vault) {
+	console.error(
+		"  Usage: node scripts/install-vault.mjs <vaultPath> (or set QG_VAULT)",
+	);
+	process.exit(1);
+}
 
 const manifestPath = path.join(project, "manifest.json");
 if (!fs.existsSync(manifestPath)) {

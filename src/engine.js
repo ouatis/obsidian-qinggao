@@ -5,7 +5,6 @@ const CJK = /[\u3040-\u30FF\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF\uAC00-\uD7AF]
 const FULLWIDTH_CHAR =
   /[\u3000-\u303F\u3040-\u30FF\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF\uAC00-\uD7AF\uFF01-\uFF60\uFFE0-\uFFE6]/;
 const ASCII_WORD = /[A-Za-z0-9]/;
-const FENCE = /^\s*(```|~~~)/;
 
 function nextFenceState(current, line) {
   const m = String(line ?? '').match(/^\s*(`{3,}|~{3,})(.*)$/);
@@ -43,10 +42,6 @@ function isAsciiWord(ch) {
   return !!ch && ASCII_WORD.test(ch);
 }
 
-function isFenceLine(line) {
-  return /^(```|~~~)/.test(String(line ?? ''));
-}
-
 function isBlockquoteLine(line) {
   return /^ {0,3}>/.test(String(line ?? ''));
 }
@@ -64,15 +59,25 @@ function splitFrontmatter(text) {
   if (!normalized.startsWith('---\n')) {
     return { yaml: '', body: normalized, hasYaml: false };
   }
-  const end = normalized.indexOf('\n---\n', 4);
-  if (end === -1) {
+  const lines = normalized.split('\n');
+  let endLine = -1;
+  for (let i = 1; i < lines.length; i += 1) {
+    if (lines[i] === '---') {
+      endLine = i;
+      break;
+    }
+  }
+  if (endLine === -1) {
     return { yaml: '', body: normalized, hasYaml: false };
   }
+  const yaml = lines.slice(1, endLine).join('\n');
+  const rest = lines.slice(endLine + 1);
+  const body = rest.join('\n');
   return {
-    yaml: normalized.slice(4, end),
-    body: normalized.slice(end + 5),
+    yaml,
+    body,
     hasYaml: true,
-    leadingBlankAfterYaml: normalized.slice(end + 5).startsWith('\n'),
+    leadingBlankAfterYaml: rest.length > 0 && rest[0] === '',
   };
 }
 
@@ -201,14 +206,12 @@ function collapseBlankLines(lines, maxBlank = 1) {
 
 function ensureHeadingBlankLines(lines) {
   const out = [];
-  let inFence = false;
+  let fence = null;
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i];
-    if (FENCE.test(line)) {
-      inFence = !inFence;
-      out.push(line);
-      continue;
-    }
+    const nextFence = nextFenceState(fence, line);
+    const inFence = fence !== null || nextFence !== null;
+    fence = nextFence;
     if (inFence) {
       out.push(line);
       continue;
@@ -237,13 +240,11 @@ function capitalizeHeadingLines(lines, opts = {}) {
     ['javascript', 'JavaScript'], ['typescript', 'TypeScript'], ['applescript', 'AppleScript'],
   ]);
   const out = [];
-  let inFence = false;
+  let fence = null;
   for (const line of lines) {
-    if (FENCE.test(line)) {
-      inFence = !inFence;
-      out.push(line);
-      continue;
-    }
+    const nextFence = nextFenceState(fence, line);
+    const inFence = fence !== null || nextFence !== null;
+    fence = nextFence;
     if (inFence) {
       out.push(line);
       continue;
@@ -276,13 +277,11 @@ function capitalizeHeadingLines(lines, opts = {}) {
 
 function stripHeadingIndent(lines) {
   const out = [];
-  let inFence = false;
+  let fence = null;
   for (const line of lines) {
-    if (FENCE.test(line)) {
-      inFence = !inFence;
-      out.push(line);
-      continue;
-    }
+    const nextFence = nextFenceState(fence, line);
+    const inFence = fence !== null || nextFence !== null;
+    fence = nextFence;
     if (inFence) {
       out.push(line);
       continue;
@@ -330,7 +329,7 @@ function paragraphAfter(lines, index) {
     const line = lines[i];
     if (
       line.trim() === '' ||
-      FENCE.test(line) ||
+      nextFenceState(null, line) !== null ||
       isThematicBreak(line) ||
       /^\s{0,3}(#{1,6}(\s|$)|>|\[\^[^\]]+\]:)/.test(line) ||
       /^\s*([-*+]|\d+\.)\s/.test(line)
@@ -363,14 +362,12 @@ function repairMissingListSpace(lines, index) {
 
 function normalizeListMarkers(lines, opts = {}) {
   const out = [];
-  let inFence = false;
+  let fence = null;
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index];
-    if (FENCE.test(line)) {
-      inFence = !inFence;
-      out.push(line);
-      continue;
-    }
+    const nextFence = nextFenceState(fence, line);
+    const inFence = fence !== null || nextFence !== null;
+    fence = nextFence;
     if (inFence || isThematicBreak(line)) {
       out.push(line);
       continue;
@@ -392,15 +389,14 @@ function normalizeListMarkers(lines, opts = {}) {
 
 function collectRanges(lines, isStart, isPart) {
   const ranges = [];
-  let inFence = false;
+  let fence = null;
   for (let i = 0; i < lines.length; i += 1) {
-    if (isFenceLine(lines[i])) {
-      inFence = !inFence;
-      continue;
-    }
+    const nextFence = nextFenceState(fence, lines[i]);
+    const inFence = fence !== null || nextFence !== null;
+    fence = nextFence;
     if (inFence || !isStart(lines[i])) continue;
     let end = i;
-    while (end + 1 < lines.length && !isFenceLine(lines[end + 1]) && isPart(lines[end + 1])) {
+    while (end + 1 < lines.length && nextFenceState(null, lines[end + 1]) === null && isPart(lines[end + 1])) {
       end += 1;
     }
     ranges.push([i, end]);
@@ -411,14 +407,17 @@ function collectRanges(lines, isStart, isPart) {
 
 function collectFenceRanges(lines) {
   const ranges = [];
+  let fence = null;
   let start = -1;
   for (let i = 0; i < lines.length; i += 1) {
-    if (!isFenceLine(lines[i])) continue;
-    if (start === -1) start = i;
-    else {
+    const nextFence = nextFenceState(fence, lines[i]);
+    if (fence === null && nextFence !== null) {
+      start = i;
+    } else if (fence !== null && nextFence === null && start !== -1) {
       ranges.push([start, i]);
       start = -1;
     }
+    fence = nextFence;
   }
   return ranges;
 }
@@ -461,13 +460,12 @@ function formatBody(body, opts = {}) {
     lines = lines.map((line) => line.replace(/[ \t]+$/g, ''));
   }
 
-  let inFence = false;
+  let fence = null;
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i];
-    if (FENCE.test(line)) {
-      inFence = !inFence;
-      continue;
-    }
+    const nextFence = nextFenceState(fence, line);
+    const inFence = fence !== null || nextFence !== null;
+    fence = nextFence;
     if (inFence) continue;
     lines[i] = normalizeInlineLine(line, opts);
   }
@@ -608,19 +606,16 @@ function formatTableBlock(block, opts = {}) {
 function formatTables(body, opts = {}) {
   const lines = String(body ?? '').split('\n');
   const out = [];
-  let inFence = false;
+  let fence = null;
   let i = 0;
   while (i < lines.length) {
     const line = lines[i];
-    if (FENCE.test(line)) {
-      inFence = !inFence;
-      out.push(line);
-      i += 1;
-      continue;
-    }
+    const nextFence = nextFenceState(fence, line);
+    const inFence = fence !== null || nextFence !== null;
+    fence = nextFence;
     if (!inFence && isTableLine(line)) {
       const block = [];
-      while (i < lines.length && !FENCE.test(lines[i]) && isTableLine(lines[i])) {
+      while (i < lines.length && nextFenceState(null, lines[i]) === null && isTableLine(lines[i])) {
         block.push(lines[i]);
         i += 1;
       }
@@ -742,6 +737,9 @@ function formatDocument(text, opts = {}, yamlFormatter) {
       nextYaml = yaml;
     }
   }
+  if (hasYaml && body.trim() === '') {
+    return joinFrontmatter(nextYaml, '', false);
+  }
   let nextBody = formatBody(body, opts);
   if (opts.tables !== false) nextBody = formatTables(nextBody, opts);
   if (opts.footnotes !== false) nextBody = formatFootnotes(nextBody, opts);
@@ -813,9 +811,11 @@ function mergeDuplicateFootnoteDefinitions(body) {
 
 function fixLazyFootnoteDefinitions(body) {
   const lines = String(body ?? '').split('\n');
-  let inFence = false;
+  let fence = null;
   const out = lines.map((line) => {
-    if (FENCE.test(line)) inFence = !inFence;
+    const nextFence = nextFenceState(fence, line);
+    const inFence = fence !== null || nextFence !== null;
+    fence = nextFence;
     if (inFence) return line;
     return line.replace(/^(\[\^[^\]\s]+\]):(\S)/, '$1: $2');
   });

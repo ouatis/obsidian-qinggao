@@ -6,7 +6,7 @@ const Module = require('node:module');
 
 const PROJECT = path.join(__dirname, '..');
 const manifest = JSON.parse(fs.readFileSync(path.join(PROJECT, 'manifest.json'), 'utf8'));
-const BUNDLE = process.env.QG_BUNDLE ?? process.env.JY_BUNDLE ?? path.resolve(PROJECT, 'main.js');
+const BUNDLE = process.env.QG_BUNDLE ?? path.resolve(PROJECT, 'main.js');
 const src = fs.readFileSync(BUNDLE, 'utf8');
 
 const externals = {
@@ -99,6 +99,54 @@ test('handleBackspace joins empty list item with previous item and renumbers ord
   assert.deepEqual(editor.getCursor(), { line: 0, ch: 8 });
 });
 
+test('handleBackspace preserves leading indentation when outdenting a nested blockquote', () => {
+  const plugin = makePlugin();
+  const editor = makeEditor('  >> ', { line: 0, ch: 5 });
+  assert.equal(plugin.handleBackspace(editor), true);
+  assert.equal(editor.getValue(), '  > ');
+  assert.deepEqual(editor.getCursor(), { line: 0, ch: 4 });
+});
+
+test('formatSelection preserves inline selections without appending a trailing newline', () => {
+  const plugin = makePlugin();
+  let replaced = null;
+  plugin.formatSelection({
+    getSelection: () => '学习Obsidian插件',
+    replaceSelection: (value) => { replaced = value; },
+  });
+  assert.equal(replaced, '学习 Obsidian 插件');
+
+  plugin.formatSelection({
+    getSelection: () => '学习Obsidian插件\n',
+    replaceSelection: (value) => { replaced = value; },
+  });
+  assert.equal(replaced, '学习 Obsidian 插件\n');
+});
+
+test('toggleIgnore refuses vault root folder and formatFolder displays / for root', async () => {
+  const rootFile = { path: 'NOW.md', parent: { path: '', isRoot: () => true } };
+  let confirmMessage = null;
+  let saved = false;
+  const plugin = new PluginClass(
+    {
+      workspace: { on: () => ({}), getActiveFile: () => rootFile },
+      vault: { getMarkdownFiles: () => [rootFile] },
+    },
+    manifest,
+  );
+  plugin.settings = { ...makePlugin().settings, ignoredPaths: [] };
+  plugin.saveSettings = async () => { saved = true; };
+  plugin.showConfirm = (_title, message) => { confirmMessage = message; };
+
+  await plugin.toggleIgnore('folder');
+  assert.deepEqual(plugin.settings.ignoredPaths, []);
+  assert.equal(saved, false);
+
+  plugin.formatFolder();
+  assert.ok(confirmMessage && confirmMessage.includes('/'));
+  assert.ok(!confirmMessage.includes('""') && !confirmMessage.includes('「」'));
+});
+
 test('handleListTab indents and outdents list items cleanly', () => {
   const plugin = makePlugin();
   const editor = makeEditor('- item', { line: 0, ch: 6 });
@@ -142,11 +190,11 @@ test('moveListItem swaps sibling blocks including nested children', () => {
   assert.deepEqual(editor.getCursor(), { line: 1, ch: 2 });
 });
 
-test('footnoteNavigate jumps between reference and definition and lintFootnotes flags issues', () => {
+test('footnoteNavigate jumps between reference and definition and lintFootnotes flags issues outside code fences', () => {
   const plugin = makePlugin();
-  const editor = makeEditor('正文[^1]。\n\n[^1]: 说明\n[^2]: 孤立\n', { line: 0, ch: 4 });
+  const editor = makeEditor('正文[^1]。\n\n```md\n[^99]\n[^98]:code\n```\n\n[^1]: 说明\n[^2]: 孤立\n', { line: 0, ch: 4 });
   plugin.footnoteNavigate(editor);
-  assert.deepEqual(editor.getCursor(), { line: 2, ch: 8 });
+  assert.deepEqual(editor.getCursor(), { line: 7, ch: 8 });
 
   plugin.footnoteNavigate(editor);
   assert.deepEqual(editor.getCursor(), { line: 0, ch: 6 });
@@ -154,4 +202,5 @@ test('footnoteNavigate jumps between reference and definition and lintFootnotes 
   const issues = plugin.lintFootnotes(editor);
   assert.equal(issues.length, 1);
   assert.ok(issues[0].includes('[^2]'));
+  assert.ok(!issues.join('\n').includes('[^99]') && !issues.join('\n').includes('[^98]'));
 });

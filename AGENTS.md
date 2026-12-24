@@ -5,8 +5,8 @@ Obsidian 中文 Markdown 排版与写作输入插件（`manifest.json` id `qingg
 ## 构建与验证
 
 ```bash
-npm run verify        # 全链：audit:deps → lint → engine 测试 → build → bundle 冒烟
-npm run install:vault # 显式安装构建产物到本地 vault（默认探测 ~/Documents/JARDIN 或 QG_VAULT）
+npm run verify        # 全链：audit:deps → check:readme → lint → engine 测试 → build → bundle 冒烟
+npm run install:vault # 显式安装构建产物到本地 vault（传入路径参数或设置 QG_VAULT）
 npm run dev           # esbuild watch
 ```
 
