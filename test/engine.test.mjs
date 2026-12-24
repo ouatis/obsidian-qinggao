@@ -146,3 +146,35 @@ test('insideCode matches opening fence character and length', () => {
   assert.equal(insideCode(['````md', '```', 'still inside'], ''), true);
   assert.equal(insideCode(['```md', '~~~', '```'], ''), false);
 });
+
+test('nested code fences stay untouched across formatting, tables, and lazy footnotes', () => {
+  const input = [
+    '````markdown',
+    '```',
+    '## 未改写Title',
+    '中文English无空格',
+    '* item',
+    '| a | b |',
+    '| --- | --- |',
+    '| 中文 | 1 |',
+    '[^1]:lazy',
+    '```',
+    '````',
+    '',
+    '正文English',
+    '',
+  ].join('\n');
+  const expected = input.replace('正文English', '正文 English');
+  assert.equal(formatDocument(input, { capitalizeHeadings: true }), expected);
+  assert.equal(fixLazyFootnoteDefinitions(input), input);
+});
+
+test('splitFrontmatter and formatDocument preserve frontmatter-only notes without trailing newline', () => {
+  const doc = '---\ntitle: 测试\n---';
+  const parsed = splitFrontmatter(doc);
+  assert.equal(parsed.hasYaml, true);
+  assert.equal(parsed.yaml, 'title: 测试');
+  assert.equal(parsed.body, '');
+  assert.equal(formatDocument(doc, {}), '---\ntitle: 测试\n---\n');
+});
+

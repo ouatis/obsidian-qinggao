@@ -51,14 +51,14 @@ Core commands live in the command palette (no default hotkeys):
 
 ```bash
 npm ci && npm run verify
-npm run install:vault
+npm run install:vault -- <vault-path>
 ```
 
-`npm run verify` runs dependency audit, ESLint (`eslint-plugin-obsidianmd`), engine unit tests, production build, and the shipped-bundle smoke test. Conventions live in [AGENTS.md](./AGENTS.md).
+`npm run verify` runs dependency audit, README checks, ESLint (`eslint-plugin-obsidianmd`), engine unit tests, production build, and the shipped-bundle smoke test. Conventions live in [AGENTS.md](./AGENTS.md).
 
 ## License
 
-[MIT](LICENSE).
+[MIT](LICENSE). Ribbon icon from [Phosphor Icons](https://phosphoricons.com) (MIT); third-party notices live in [NOTICE.md](NOTICE.md).
 
 ## Desk Series
 

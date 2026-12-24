@@ -50,14 +50,14 @@ Obsidian 公式コミュニティプラグインから導入できます。**設
 
 ```bash
 npm ci && npm run verify
-npm run install:vault
+npm run install:vault -- <vault-path>
 ```
 
 規約は [AGENTS.md](./AGENTS.md) にまとめています。
 
 ## ライセンス
 
-[MIT](LICENSE)。
+[MIT](LICENSE)。リボンアイコンは [Phosphor Icons](https://phosphoricons.com)（MIT）を使用しています。サードパーティ表記は [NOTICE.md](NOTICE.md) を参照してください。
 
 ## デスクシリーズ
 

@@ -1,8 +1,8 @@
 import { PluginSettingTab, Setting } from 'obsidian';
 import { t } from './strings.js';
 
-// removeCjkInnerSpace is deliberately not named cjkInnerSpace: 0.5.1 defaulted
-// cjkInnerSpace to true and wrote it to data.json, and loadSettings would revive it.
+// removeCjkInnerSpace is deliberately not named cjkInnerSpace: an earlier build
+// defaulted cjkInnerSpace to true in data.json, and loadSettings would revive it.
 export const DEFAULT_SETTINGS = {
   typingHelper: true,
   digitLetterSpace: true,

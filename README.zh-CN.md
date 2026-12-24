@@ -50,14 +50,14 @@ Faircopy（清稿）负责处理中英文混排 Markdown 笔记里的日常细�
 
 ```bash
 npm ci && npm run verify
-npm run install:vault
+npm run install:vault -- <vault-path>
 ```
 
-`npm run verify` 串联依赖审计、ESLint（`eslint-plugin-obsidianmd`）、纯文本引擎单测、生产构建与产物冒烟测试。维护约定见 [AGENTS.md](./AGENTS.md)。
+`npm run verify` 串联依赖审计、README 检查、ESLint（`eslint-plugin-obsidianmd`）、纯文本引擎单测、生产构建与产物冒烟测试。维护约定见 [AGENTS.md](./AGENTS.md)。
 
 ## 许可证
 
-[MIT](LICENSE)。
+[MIT](LICENSE)。功能区图标出自 [Phosphor Icons](https://phosphoricons.com)（MIT），第三方声明见 [NOTICE.md](NOTICE.md)。
 
 ## 书桌系列
 

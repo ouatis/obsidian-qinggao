@@ -38,7 +38,7 @@ function cellStart(line, pipeIndex) {
   return offset === -1 ? pipeIndex + 1 : pipeIndex + 1 + offset;
 }
 
-/* Phosphor "text-t" (regular) — MIT, (c) 2016-present Phosphor */
+/* Phosphor "text-t" (regular) — MIT, (c) 2015-present Phosphor */
 const FAIRCOPY_ICON = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M208,56V88a8,8,0,0,1-16,0V64H136V192h24a8,8,0,0,1,0,16H96a8,8,0,0,1,0-16h24V64H64V88a8,8,0,0,1-16,0V56a8,8,0,0,1,8-8H200A8,8,0,0,1,208,56Z"/></svg>';
 
 export default class FaircopyPlugin extends Plugin {
@@ -256,7 +256,11 @@ export default class FaircopyPlugin extends Plugin {
       return;
     }
     if (typeof editor.replaceSelection !== 'function') return;
-    editor.replaceSelection(this.formatText(selection));
+    let formatted = this.formatText(selection);
+    if (!selection.endsWith('\n') && !selection.endsWith('\r') && formatted.endsWith('\n')) {
+      formatted = formatted.slice(0, -1);
+    }
+    editor.replaceSelection(formatted);
   }
 
   showConfirm(title, message, onConfirm) {
@@ -307,11 +311,12 @@ export default class FaircopyPlugin extends Plugin {
     }
     const isRoot = typeof folder.isRoot === 'function' ? folder.isRoot() : !folder.path || folder.path === '/';
     const prefix = isRoot ? '' : `${folder.path}/`;
+    const folderLabel = isRoot ? '/' : folder.path;
     const files = this.app.vault
       .getMarkdownFiles()
       .filter((file) => file.path.startsWith(prefix))
       .filter((file) => !this.isIgnored(file.path));
-    this.batchFormat(files, s.confirmFolderTitle, s.confirmFolderMessage(folder.path, files.length), s.batchLabelFolder);
+    this.batchFormat(files, s.confirmFolderTitle, s.confirmFolderMessage(folderLabel, files.length), s.batchLabelFolder);
   }
 
   batchFormat(files, title, message, label) {
@@ -348,7 +353,17 @@ export default class FaircopyPlugin extends Plugin {
       new Notice(s.noticeNoActiveNote);
       return;
     }
-    const path = kind === 'folder' ? `${active.parent ? active.parent.path : ''}/` : active.path;
+    let path = active.path;
+    if (kind === 'folder') {
+      const folder = active.parent;
+      const isRoot = !folder
+        || (typeof folder.isRoot === 'function' ? folder.isRoot() : !folder.path || folder.path === '/');
+      if (isRoot) {
+        new Notice(s.noticeCannotIgnoreRoot);
+        return;
+      }
+      path = `${folder.path}/`;
+    }
     const list = Array.isArray(this.settings.ignoredPaths) ? [...this.settings.ignoredPaths] : [];
     const index = list.indexOf(path);
     if (index >= 0) {
@@ -710,7 +725,7 @@ export default class FaircopyPlugin extends Plugin {
           const ins = lower + '\n' + lower;
           editor.replaceRange(ins, { line: n - 1, ch: 0 }, lineEnd);
           editor.setCursor({ line: n, ch: lower.length });
-        } else clearLine('>'.repeat(level - 1) + ' ');
+        } else clearLine(lower);
       } else if (prev !== null && /^\s*>+/.test(prev)) joinPrev();
       else clearLine();
       return true;
@@ -947,17 +962,27 @@ export default class FaircopyPlugin extends Plugin {
   lintFootnotes(editor) {
     const s = t();
     const { body } = F.splitFrontmatter(editor.getValue());
-    const defs = [...body.matchAll(/^\[\^([^\]\s]+)\]:/gm)].map((m) => m[1]);
+    const defs = [];
     const refs = new Set();
+    let lazy = 0;
+    let fence = null;
     for (const line of body.split('\n')) {
-      if (/^\[\^[^\]]+\]:/.test(line)) continue;
+      const nextFence = F.nextFenceState(fence, line);
+      const inFence = fence !== null || nextFence !== null;
+      fence = nextFence;
+      if (inFence) continue;
+      const defMatch = line.match(/^\[\^([^\]\s]+)\]:/);
+      if (defMatch) {
+        defs.push(defMatch[1]);
+        if (/^\[\^[^\]\s]+\]:(?=\S)/.test(line)) lazy += 1;
+        continue;
+      }
       for (const m of line.matchAll(/\[\^([^\]\s]+)\](?!:)/g)) refs.add(m[1]);
     }
     const defSet = new Set(defs);
     const missing = [...refs].filter((id) => !defSet.has(id));
     const orphan = [...defSet].filter((id) => !refs.has(id));
     const dup = [...new Set(defs.filter((id, i) => defs.indexOf(id) !== i))];
-    const lazy = (body.match(/^\[\^[^\]\s]+\]:(?=\S)/gm) || []).length;
     const parts = [];
     if (missing.length) parts.push(s.lintMissingDefs(missing.map((id) => `[^${id}]`).join(' ')));
     if (orphan.length) parts.push(s.lintOrphanDefs(orphan.map((id) => `[^${id}]`).join(' ')));

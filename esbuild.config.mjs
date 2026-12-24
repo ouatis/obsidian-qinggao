@@ -5,6 +5,7 @@ import { builtinModules } from "node:module";
 const banner = `/*
 Faircopy — CJK-aware Markdown formatting and writing input for Obsidian.
 THIS IS A GENERATED FILE. Edit src/ instead.
+Icon: Phosphor "text-t" (regular) — MIT, (c) 2015-present Phosphor
 */`;
 
 const prod = process.argv[2] === "production";
