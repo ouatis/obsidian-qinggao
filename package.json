@@ -1,35 +1,35 @@
 {
-  "name": "obsidian-qinggao",
-  "version": "0.5.8",
-  "description": "CJK-aware Markdown formatting and writing input for Obsidian.",
-  "main": "main.js",
-  "type": "module",
-  "scripts": {
-    "dev": "node esbuild.config.mjs",
-    "build": "node esbuild.config.mjs production",
-    "lint": "eslint .",
-    "check:readme": "node scripts/check-readme.mjs",
-    "validate:release": "node scripts/validate-release.mjs",
-    "version": "node version-bump.mjs && git add manifest.json versions.json",
-    "test": "node --test test/engine.test.mjs",
-    "test:bundle": "node test/bundle.smoke.cjs && node --test test/interactions.test.cjs",
-    "audit:deps": "npm audit --audit-level=moderate",
-    "install:vault": "node scripts/install-vault.mjs",
-    "verify": "npm run audit:deps && npm run check:readme && npm run lint && npm test && npm run build && npm run test:bundle"
-  },
-  "author": "SigiL",
-  "license": "MIT",
-  "devDependencies": {
-    "@codemirror/state": "^6.5.0",
-    "@codemirror/view": "^6.38.6",
-    "esbuild": "^0.28.2",
-    "eslint": "^9.39.5",
-    "eslint-plugin-obsidianmd": "^0.6.0",
-    "globals": "^17.15.0",
-    "obsidian": "^1.16.0"
-  },
-  "overrides": {
-    "moment": "^2.31.0",
-    "minimatch": "^11.0.8"
-  }
+	"name": "obsidian-qinggao",
+	"version": "0.5.8",
+	"description": "CJK-aware Markdown formatting and writing input for Obsidian.",
+	"main": "main.js",
+	"type": "module",
+	"scripts": {
+		"dev": "node esbuild.config.mjs",
+		"build": "node esbuild.config.mjs production",
+		"lint": "eslint .",
+		"check:readme": "node scripts/check-readme.mjs",
+		"validate:release": "node scripts/validate-release.mjs",
+		"version": "node version-bump.mjs && git add manifest.json versions.json",
+		"test": "node --test test/engine.test.mjs",
+		"test:bundle": "node test/bundle.smoke.cjs && node --test test/interactions.test.cjs",
+		"audit:deps": "npm audit --audit-level=moderate",
+		"install:vault": "node scripts/install-vault.mjs",
+		"verify": "npm run audit:deps && npm run check:readme && npm run lint && npm test && npm run build && npm run test:bundle"
+	},
+	"author": "SigiL",
+	"license": "MIT",
+	"devDependencies": {
+		"@codemirror/state": "^6.5.0",
+		"@codemirror/view": "^6.38.6",
+		"esbuild": "^0.28.2",
+		"eslint": "^9.39.5",
+		"eslint-plugin-obsidianmd": "^0.6.0",
+		"globals": "^17.15.0",
+		"obsidian": "^1.16.0"
+	},
+	"overrides": {
+		"moment": "^2.31.0",
+		"minimatch": "^11.0.31"
+	}
 }
