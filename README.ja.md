@@ -33,18 +33,18 @@ Obsidian 公式コミュニティプラグインから導入できます。**設
 
 - **立場のあるデフォルト設計**：CJK／欧文間のスペース、全角約物の整理、ブロック間の空行、リスト記号の統一、CJK 全角幅対応のテーブル整列、脚注の番号振り直しを最小限の設定でそのまま使えます。
 - **静かな入力補助**：括弧・引用符の自動ペア補完（IME 選択範囲ラップ対応）、CJK 直後の半角約物変換、リストや引用内でのスマート貼り付け、改善された Backspace、コードブロック内のインデント、入力時のみ働く数字・英字間スペースを備えます。
-- **誠実な境界**：Frontmatter 整理、英語見出しの Title Case、CJK 文字間スペース削除はデフォルトでオフ。一括整形前には確認ダイアログを出して `vault.process` でアトミックに書き込みます。
+- **誠実な境界**：Frontmatter 整理、英語見出しの Title Case、CJK 文字間スペース削除はデフォルトでオフ。見出し・引用・リスト・タスク記号の直後のスペースは常に保持し、一括整形前には確認ダイアログを出して `vault.process` でアトミックに書き込みます。`ArrowLeft`、`Home`、`Mod-a` などの標準ナビゲーション・選択キーは奪いません。
 
 ## コマンド
 
-主なコマンドはコマンドパレットから呼び出せます（デフォルトのショートカットキーは未割り当て）：
+主な 16 コマンドはコマンドパレットから呼び出せます（デフォルトのショートカットキーは未割り当て。UI は英語／簡体字中国語のため、英語環境では括弧内の名前で検索できます）：
 
-- **現在のノートを整形** / **選択範囲を整形** / **現在のノートのテーブルを整形**
-- **現在のフォルダを整形** / **保管庫全体を整形** / **現在のファイル／フォルダを除外・除外解除**
-- **Frontmatter を整理** / **プレーンテキストとして貼り付け**
-- **見出しレベルを下げる（H1 → H2）** / **見出しレベルを上げる（H2 → H1）**
-- **リスト項目を上へ移動** / **リスト項目を下へ移動**
-- **脚注を挿入・参照と定義の間を移動** / **脚注を整理して番号を振り直す** / **脚注の問題をチェック**
+- **現在のノートを整形**（`Format current note`） / **選択範囲を整形**（`Format selection`） / **現在のノートのテーブルを整形**（`Format tables in current note`）
+- **現在のフォルダを整形**（`Format current folder`） / **保管庫全体を整形**（`Format entire vault`） / **現在のファイルを除外・除外解除**（`Ignore or unignore current file`） / **現在のフォルダを除外・除外解除**（`Ignore or unignore current folder`）
+- **Frontmatter を整理**（`Organize frontmatter`） / **プレーンテキストとして貼り付け**（`Paste as plain text`）
+- **見出しレベルを下げる（H1 → H2）**（`Demote heading level (H1 → H2)`） / **見出しレベルを上げる（H2 → H1）**（`Promote heading level (H2 → H1)`）
+- **リスト項目を上へ移動**（`Move list item up`） / **リスト項目を下へ移動**（`Move list item down`）
+- **脚注を挿入・参照と定義の間を移動**（`Insert footnote or jump between reference and definition`） / **脚注を整理して番号を振り直す**（`Clean and renumber footnotes`） / **脚注の問題をチェック**（`Check footnotes for issues`）
 
 ## 開発
 
@@ -53,7 +53,7 @@ npm ci && npm run verify
 npm run install:vault -- <vault-path>
 ```
 
-規約は [AGENTS.md](./AGENTS.md) にまとめています。
+`npm run verify` は依存監査、README チェック、ESLint（`eslint-plugin-obsidianmd`）、テキスト整形エンジンの単体テスト、本番ビルド、配布バンドルのスモークテストを一括実行します。規約は [AGENTS.md](./AGENTS.md) にまとめています。
 
 ## ライセンス
 

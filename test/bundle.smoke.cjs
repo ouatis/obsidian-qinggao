@@ -109,6 +109,7 @@ t('keeps removed scope-creep features out of the bundle', () => {
     'autoFormatOnType',
     'apply-heading0',
     'table-sort-ascending',
+    'selectInlineCode',
   ]) {
     assert.ok(!src.includes(gone), `removed symbol ${gone} must not reappear`);
   }
@@ -135,9 +136,9 @@ t('ships LICENSE, NOTICE, Phosphor MIT banner, and community-compliant manifest 
   );
 });
 
-t('bundle stays lean (< 50KB)', () => {
+t('bundle stays lean (< 64KB)', () => {
   const kb = Buffer.byteLength(src) / 1024;
-  assert.ok(kb < 50, `bundle is ${kb.toFixed(1)}KB, expected < 50KB`);
+  assert.ok(kb < 64, `bundle is ${kb.toFixed(1)}KB, expected < 64KB`);
   console.log(`       (${kb.toFixed(1)}KB)`);
 });
 

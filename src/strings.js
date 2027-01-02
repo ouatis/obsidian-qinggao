@@ -1,4 +1,4 @@
-import { getLanguage } from 'obsidian';
+import { getLanguage, moment } from 'obsidian';
 
 const en = {
   ribbonFormat: 'Faircopy: format current note',
@@ -169,6 +169,14 @@ export function currentLocale() {
     if (typeof getLanguage === 'function') {
       const lang = getLanguage();
       if (lang) return String(lang).toLowerCase();
+    }
+  } catch {
+    // fall through
+  }
+  try {
+    if (moment && typeof moment.locale === 'function') {
+      const loc = moment.locale();
+      if (loc) return String(loc).toLowerCase();
     }
   } catch {
     // fall through

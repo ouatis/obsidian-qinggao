@@ -34,7 +34,7 @@ Manual, if you prefer: download `main.js`, `manifest.json`, and `styles.css` fro
 
 - **Opinionated formatting defaults**: CJK/Latin spacing, fullwidth punctuation cleanup, block blank lines, normalized list markers, double-width CJK table alignment, and footnote ordering work out of the box with minimal settings.
 - **Quiet typing helpers**: auto-pair brackets and quotes (including IME selection wrap), CJK-aware punctuation conversion, smart multi-line paste in lists/quotes, better backspace, code-block indentation, and typing-only digit-letter spacing with exceptions.
-- **Honest boundaries**: frontmatter organization, English heading Title Case, and removing spaces between CJK characters stay off by default; heading, quote, list, and task markers always keep the space after them; batch formatting asks for confirmation and writes atomically via `vault.process`; navigation keys (`ArrowLeft`, `Home`) are never hijacked.
+- **Honest boundaries**: frontmatter organization, English heading Title Case, and removing spaces between CJK characters stay off by default; heading, quote, list, and task markers always keep the space after them; batch formatting asks for confirmation and writes atomically via `vault.process`; navigation keys (`ArrowLeft`, `Home`, `Mod-a`) are never hijacked.
 
 ## Commands
 
