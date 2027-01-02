@@ -13,6 +13,10 @@ import {
   removeOrphanedFootnoteDefinitions,
   footnoteAfterPunctuation,
   visualWidth,
+  parseTableRow,
+  pipePositions,
+  firstH1,
+  cleanPastedPunctuation,
 } from '../src/engine.js';
 import { computeTypingEdit, needDigitLetterSpace, insideCode } from '../src/typing.js';
 
@@ -177,4 +181,154 @@ test('splitFrontmatter and formatDocument preserve frontmatter-only notes withou
   assert.equal(parsed.body, '');
   assert.equal(formatDocument(doc, {}), '---\ntitle: 测试\n---\n');
 });
+
+test('P0-1: protects diff context spaces, double blank lines, callout fences, indented code, and code regexes', () => {
+  const diffDoc = '```diff\n-old\n \n+new\n```\n';
+  assert.equal(formatDocument(diffDoc, {}), diffDoc);
+
+  const pythonDoc = '```python\ndef a():\n    pass\n\n\ndef b():\n    pass\n```\n';
+  assert.equal(formatDocument(pythonDoc, {}), pythonDoc);
+
+  const fenceListDoc = '```yaml\n- item1\n\n- item2\n```\n';
+  assert.equal(formatDocument(fenceListDoc, {}), fenceListDoc);
+
+  const mixedLists = '- unordered\n\n1. ordered\n';
+  assert.equal(formatBody(mixedLists), mixedLists);
+
+  const calloutFence = '> [!example]\n> ```js\n> const a_b = 1; // 中文English\n> ```\n\n正文English\n';
+  assert.equal(
+    formatDocument(calloutFence, {}),
+    '> [!example]\n> ```js\n> const a_b = 1; // 中文English\n> ```\n\n正文 English\n',
+  );
+
+  const indentedCode = '正文English\n\n    # comment\n    *ptr = 1;\n    +offset;\n    中文English\n\n\n    next_line = 2\n\n结束。\n';
+  assert.equal(
+    formatDocument(indentedCode, {}),
+    '正文 English\n\n    # comment\n    *ptr = 1;\n    +offset;\n    中文English\n\n\n    next_line = 2\n\n结束。\n',
+  );
+
+  const footnoteCodeDoc = '正文[^a]。\n\n行内代码 `[^y]`。\n\n```js\nconst re = /[^x]/;\n```\n\n[^a]: 说明\n';
+  assert.equal(
+    formatFootnotes(footnoteCodeDoc),
+    '正文[^1]。\n\n行内代码 `[^y]`。\n\n```js\nconst re = /[^x]/;\n```\n\n[^1]: 说明\n',
+  );
+});
+
+test('P0-2: protects multi-line display math blocks and backslash-bounded inline LaTeX', () => {
+  const mathBlock = '正文English\n\n$$\n+a - b\n(x)_{1} + (y)_{2}\na + ... + z\n$$\n\n后续English\n';
+  assert.equal(
+    formatDocument(mathBlock, {}),
+    '正文 English\n\n$$\n+a - b\n(x)_{1} + (y)_{2}\na + ... + z\n$$\n\n后续 English\n',
+  );
+
+  assert.equal(
+    normalizeInlineLine('公式 $\\frac{a}{b}_{1} + \\frac{c}{d}_{2}$ 与 $\\text{中文English}$ 和 $\\alpha\\\\$ 以及 $\\$5$'),
+    '公式 $\\frac{a}{b}_{1} + \\frac{c}{d}_{2}$ 与 $\\text{中文English}$ 和 $\\alpha\\\\$ 以及 $\\$5$',
+  );
+  assert.equal(normalizeInlineLine('$$x_1 + y_2$$ ^eq1'), '$$x_1 + y_2$$ ^eq1');
+});
+
+test('P0-3: protects Obsidian block IDs, tags, Chinese footnotes, orphan numeric collisions, and multi-backtick spans', () => {
+  assert.equal(normalizeInlineLine('这是一段文字。 ^my-block-id'), '这是一段文字。 ^my-block-id');
+  assert.equal(normalizeInlineLine('正文English   ^block-1'), '正文 English ^block-1');
+  assert.equal(normalizeInlineLine('#2026年 #笔记Obsidian #_private_ 测试'), '#2026年 #笔记Obsidian #_private_ 测试');
+  assert.equal(normalizeInlineLine('正文[^注1]与[^注1]: 「引文」'), '正文[^注1]与[^注1]:「引文」');
+  assert.equal(normalizeInlineLine('[^注1]: 「引文」与中文English'), '[^注1]: 「引文」与中文 English');
+
+  // Orphan numeric [^1] must not collide with renumbered [^b].
+  const orphanDoc = '正文[^b]。\n\n[^1]: 孤立条目\n[^b]: 新条目\n';
+  const renumbered = formatFootnotes(orphanDoc);
+  assert.equal(renumbered, '正文[^2]。\n\n[^1]: 孤立条目\n[^2]: 新条目\n');
+  assert.equal(formatFootnotes(renumbered), renumbered);
+
+  // Nested footnote references inside definitions get renumbered too.
+  const nestedFn = '正文[^a]。\n\n[^a]: 见[^b]\n[^b]: 第二条\n';
+  assert.equal(formatFootnotes(nestedFn), '正文[^1]。\n\n[^1]: 见[^2]\n[^2]: 第二条\n');
+
+  // Mid-note footnote extraction is idempotent on the first pass.
+  const midNote = '第一段[^a]。\n\n[^a]: 注释\n\n第二段。\n';
+  const once = formatDocument(midNote, {});
+  assert.equal(once, '第一段[^1]。\n\n第二段。\n\n[^1]: 注释\n');
+  assert.equal(formatDocument(once, {}), once);
+
+  // Multi-backtick inline code spans in prose and tables.
+  assert.equal(normalizeInlineLine('测试 ``code ` 中文English`` 结束'), '测试 ``code ` 中文English`` 结束');
+  assert.deepEqual(parseTableRow('| ``a | b`` | c |'), ['``a | b``', 'c']);
+  assert.deepEqual(pipePositions('| ``a | b`` | c |'), [0, 12, 16]);
+  assert.equal(insideCode([], '``code ` x`` after'), false);
+  assert.equal(insideCode([], '``code ` still inside'), true);
+});
+
+test('P0-4: preserves empty frontmatter, UTF-8 BOM, trailing delimiter spaces, YAML ... end, and skips fenced H1', () => {
+  assert.equal(formatDocument('---\n---\n\n正文English\n', {}), '---\n---\n\n正文 English\n');
+  assert.equal(formatDocument('---\n---', {}), '---\n---\n');
+  assert.equal(formatDocument('\uFEFF---\ntitle: 测试\n---\n\n正文English\n', {}), '\uFEFF---\ntitle: 测试\n---\n\n正文 English\n');
+  assert.equal(formatDocument('---  \ntitle: 测试\n...  \n\n正文English\n', {}), '---\ntitle: 测试\n...\n\n正文 English\n');
+
+  const h1Body = '```bash\n# bash comment\n```\n\n    # indented comment\n\n# Real Title\n';
+  assert.equal(firstH1(h1Body), 'Real Title');
+  assert.equal(firstH1('```bash\n# bash comment\n```\n'), undefined);
+});
+
+test('P0-7: preserves Western shared punctuation spacing, escaped underscores, paths, CJK intraword underscores, comments, and mixed prefixes', () => {
+  assert.equal(
+    normalizeInlineLine('He said “hello” — and ‘she’ smiled …'),
+    'He said “hello” — and ‘she’ smiled …',
+  );
+  assert.equal(normalizeInlineLine('中文 “引号” — 说明'), '中文“引号”—说明');
+  assert.equal(normalizeInlineLine('转义 \\_foo\\_ 和路径 src/_internal_/a.js 与 变量_foo_值'), '转义 \\_foo\\_ 和路径 src/_internal_/a.js 与 变量_foo_值');
+  assert.equal(normalizeInlineLine('前 <!-- 中文English _keep_ --> 后 %% 中文English _keep_ %% 尾'), '前 <!-- 中文English _keep_ --> 后 %% 中文English _keep_ %% 尾');
+  assert.equal(normalizeInlineLine('标签 <span class="a_b">中文</span> 与 [text][ref_id]'), '标签 <span class="a_b">中文</span> 与 [text][ref_id]');
+  assert.equal(normalizeInlineLine('[ref_id]: https://example.com/a_b "中文English"'), '[ref_id]: https://example.com/a_b "中文English"');
+  assert.equal(normalizeInlineLine('- > ## 「混合前缀」'), '- > ## 「混合前缀」');
+
+  const multiComment = '<!--\n中文English _keep_\n-->\n\n%%\n中文English _keep_\n%%\n\n正文English\n';
+  assert.equal(
+    formatDocument(multiComment, {}),
+    '<!--\n中文English _keep_\n-->\n\n%%\n中文English _keep_\n%%\n\n正文 English\n',
+  );
+});
+
+test('P1-5 & P1-7: handles digit-letter exceptions, ReDoS guard, YAML/math insideCode, hard breaks, indented tables, flags, Title Case, and safe paste cleanup', () => {
+  // Digit-letter exceptions with CJK or punctuation prefix, comma quantifiers, and ReDoS guard.
+  assert.equal(needDigitLetterSpace('使用python', '3', 'n8n, python3'), false);
+  assert.equal(needDigitLetterSpace('(python', '3', 'n8n, python3'), false);
+  assert.equal(needDigitLetterSpace('ab', '1', '/[a-z]{2,4}\\d/, python3'), false);
+  const t0 = Date.now();
+  assert.equal(needDigitLetterSpace('aaaaaaaaaaaaaaaaaaaaaaaaa', '1', '/(a+)+$/'), true);
+  assert.ok(Date.now() - t0 < 100);
+
+  // insideCode protects YAML frontmatter, display math, and inline math (but not currency).
+  assert.equal(insideCode(['---', 'title: 测试'], '中文'), true);
+  assert.equal(insideCode(['---', 'title: 测试', '---'], '正文'), false);
+  assert.equal(insideCode(['$$', 'a + b'], 'c'), true);
+  assert.equal(insideCode([], '$a + ', '$'), true);
+  assert.equal(insideCode([], '价格 $5 和 中文'), false);
+
+  // CommonMark two-space hard line breaks survive body formatting.
+  assert.equal(formatBody('第一行  \n第二行\n'), '第一行  \n第二行\n');
+  assert.equal(formatBody('第一句。  \n第二句。\n'), '第一句。  \n第二句。\n');
+
+  // Indented tables preserve leading indentation.
+  assert.equal(
+    formatTables('  | a | b |\n  | --- | --- |\n  | 中文 | 1 |'),
+    '  | a    | b   |\n  | ---- | --- |\n  | 中文 | 1   |',
+  );
+
+  // repairMissingListSpace preserves flags, negative identifiers, decimals, and signed values.
+  assert.equal(formatBody('-a\n-x\n-.5\n+Inf\n'), '-a\n-x\n-.5\n+Inf\n');
+  assert.equal(formatBody('-第一项\n-hello world\n'), '- 第一项\n- hello world\n');
+
+  // capitalizeHeadingLines handles "from", hyphenated acronyms, camelCase, math, and URLs.
+  assert.equal(
+    formatBody('## guide from CJK-Aware GraphQL for $x_1$ and https://example.com/a_b\n', { capitalizeHeadings: true }),
+    '## Guide from CJK-Aware GraphQL for $x_1$ and https://example.com/a_b\n',
+  );
+
+  // cleanPastedPunctuation preserves code spread syntax and code blocks while cleaning prose.
+  assert.equal(cleanPastedPunctuation('const y = { ...obj };'), 'const y = { ...obj };');
+  assert.equal(cleanPastedPunctuation('```js\nconst y = { ...obj };\n// 等等...\n```'), '```js\nconst y = { ...obj };\n// 等等...\n```');
+  assert.equal(cleanPastedPunctuation('行内 `{ ...obj }` 与等等... 以及。。。和，，'), '行内 `{ ...obj }` 与等等… 以及。和，');
+});
+
 

@@ -5,20 +5,46 @@ import {
   Modal,
   Setting,
   addIcon,
+  removeIcon,
   parseYaml,
   stringifyYaml,
   editorInfoField,
 } from 'obsidian';
 import { keymap, EditorView } from '@codemirror/view';
-import { EditorState, Prec } from '@codemirror/state';
-import * as F from './engine.js';
+import { EditorState, Prec, StateEffect, StateField } from '@codemirror/state';
+import {
+  splitFrontmatter,
+  joinFrontmatter,
+  formatBody,
+  formatDocument,
+  formatTables,
+  formatFootnotes,
+  fixLazyFootnoteDefinitions,
+  mergeDuplicateFootnoteDefinitions,
+  collectFootnoteRefs,
+  firstH1,
+  cleanPastedPunctuation,
+  shiftHeadingLine,
+  nextListMarker,
+  nextFenceState,
+  isThematicBreak,
+  pipePositions,
+  parseTableRow,
+  computeProtectedLines,
+} from './engine.js';
 import { DEFAULT_SETTINGS, FaircopySettingTab } from './settings.js';
 import { t } from './strings.js';
 import { PAIRS, needDigitLetterSpace, insideCode, computeTypingEdit } from './typing.js';
 
+function isPlainObject(value) {
+  if (!value || typeof value !== 'object') return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
 function sortDeep(value) {
   if (Array.isArray(value)) return value.map(sortDeep);
-  if (value && typeof value === 'object') {
+  if (isPlainObject(value)) {
     const out = {};
     for (const key of Object.keys(value).sort()) out[key] = sortDeep(value[key]);
     return out;
@@ -26,17 +52,80 @@ function sortDeep(value) {
   return value;
 }
 
+function normalizePath(value) {
+  return String(value ?? '')
+    .trim()
+    .replace(/\\/g, '/')
+    .replace(/^\.\//, '')
+    .replace(/^\/+/, '')
+    .replace(/\/+$/, '');
+}
+
 function isTableLine(line) {
-  return /^\s*\|/.test(line) && line.includes('|');
+  return /^\s*\|/.test(String(line ?? '')) && String(line ?? '').includes('|');
+}
+
+function isTableSeparatorRow(line) {
+  if (!isTableLine(line)) return false;
+  const cells = parseTableRow(line);
+  return cells.length > 0 && cells.every((cell) => /^:?-{1,}:?$/.test(cell));
+}
+
+function tableCellStarts(line) {
+  const pipes = pipePositions(line);
+  if (pipes.length < 2) return pipes;
+  const last = pipes[pipes.length - 1];
+  return line.slice(last + 1).trim() === '' ? pipes.slice(0, -1) : pipes;
 }
 
 function cellStart(line, pipeIndex) {
-  const next = F.pipePositions(line).find((position) => position > pipeIndex);
+  const next = pipePositions(line).find((position) => position > pipeIndex);
   const end = next === undefined ? line.length : next;
   const segment = line.slice(pipeIndex + 1, end);
   const offset = segment.search(/\S/);
-  return offset === -1 ? pipeIndex + 1 : pipeIndex + 1 + offset;
+  if (offset !== -1) return pipeIndex + 1 + offset;
+  return pipeIndex + (segment.length >= 2 ? 2 : 1);
 }
+
+function* docLinesBefore(doc, lineNumber) {
+  for (let n = 1; n < lineNumber; n += 1) yield doc.line(n).text;
+}
+
+function* editorLinesBefore(editor, lineNo) {
+  for (let i = 0; i < lineNo; i += 1) yield editor.getLine(i);
+}
+
+const imeEffect = StateEffect.define();
+const imeField = StateField.define({
+  create: () => ({ composing: false, wrap: null }),
+  update(value, tr) {
+    let next = value;
+    for (const effect of tr.effects) {
+      if (effect.is(imeEffect)) next = effect.value;
+    }
+    if (next === value && next.wrap) {
+      if (Date.now() - next.wrap.at > 10000) {
+        return { composing: next.composing, wrap: null };
+      }
+      if (tr.docChanged) {
+        // Keep wrap only when the browser clears the selection in an empty edit
+        // right before committing the fullwidth pair character at wrap.from.
+        let count = 0;
+        let keep = false;
+        tr.changes.iterChanges((fromA, _toA, _fromB, _toB, inserted) => {
+          count += 1;
+          if (count === 1 && fromA === next.wrap.from && inserted.length === 0) keep = true;
+        });
+        if (!keep || count !== 1) {
+          return { composing: next.composing, wrap: null };
+        }
+      } else if (tr.selection && !next.composing) {
+        return { composing: false, wrap: null };
+      }
+    }
+    return next;
+  },
+});
 
 /* Phosphor "text-t" (regular) — MIT, (c) 2015-present Phosphor */
 const FAIRCOPY_ICON = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M208,56V88a8,8,0,0,1-16,0V64H136V192h24a8,8,0,0,1,0,16H96a8,8,0,0,1,0-16h24V64H64V88a8,8,0,0,1-16,0V56a8,8,0,0,1,8-8H200A8,8,0,0,1,208,56Z"/></svg>';
@@ -123,9 +212,9 @@ export default class FaircopyPlugin extends Plugin {
       id: 'renumber-footnotes',
       name: s.cmdRenumberFootnotes,
       editorCallback: (editor) => this.transformBody(editor, (body) => {
-        const fixed = F.fixLazyFootnoteDefinitions(body);
-        const merged = F.mergeDuplicateFootnoteDefinitions(fixed);
-        return F.formatFootnotes(merged, { renumberFootnotes: true });
+        const fixed = fixLazyFootnoteDefinitions(body);
+        const merged = mergeDuplicateFootnoteDefinitions(fixed);
+        return formatFootnotes(merged, { renumberFootnotes: true });
       }),
     });
     this.addCommand({
@@ -136,6 +225,10 @@ export default class FaircopyPlugin extends Plugin {
 
     this.registerEditorExtension(this.buildEditorExtensions());
     this.registerEvent(this.app.workspace.on('editor-paste', (event, editor) => this.onPaste(event, editor)));
+  }
+
+  onunload() {
+    if (typeof removeIcon === 'function') removeIcon('faircopy-format');
   }
 
   async loadSettings() {
@@ -194,11 +287,11 @@ export default class FaircopyPlugin extends Plugin {
 
   // file: the TFile being formatted; undefined means the active file.
   formatText(text, file) {
-    const h1 = (F.splitFrontmatter(text).body.match(/^# +(.+?)\s*#*\s*$/m) || [])[1];
+    const h1 = firstH1(splitFrontmatter(text).body);
     const yamlFormatter = this.settings.formatFrontmatter
       ? (yaml) => this.formatYaml(yaml, file, h1)
       : null;
-    return F.formatDocument(text, this.formatOptions(), yamlFormatter);
+    return formatDocument(text, this.formatOptions(), yamlFormatter);
   }
 
   formatYaml(yamlText, file, h1) {
@@ -208,12 +301,19 @@ export default class FaircopyPlugin extends Plugin {
     } catch {
       return yamlText;
     }
-    if (!data || typeof data !== 'object' || Array.isArray(data)) return yamlText;
+    if (!isPlainObject(data)) return yamlText;
 
     if (data.tags !== undefined) {
       const clean = (tag) => String(tag).trim().replace(/^#+/, '');
       if (Array.isArray(data.tags)) {
-        data.tags = [...new Set(data.tags.map(clean).filter(Boolean))];
+        data.tags = [
+          ...new Set(
+            data.tags
+              .filter((tag) => tag !== null && tag !== undefined)
+              .map(clean)
+              .filter(Boolean),
+          ),
+        ];
       } else if (typeof data.tags === 'string') {
         data.tags = [...new Set(data.tags.split(/[,，\s]+/).map(clean).filter(Boolean))];
       }
@@ -227,7 +327,7 @@ export default class FaircopyPlugin extends Plugin {
     if (Array.isArray(data.tags)) data.tags = [...data.tags].sort();
 
     try {
-      return stringifyYaml(data).trimEnd().replace(/\n{2,}/g, '\n');
+      return stringifyYaml(data).trimEnd();
     } catch {
       return yamlText;
     }
@@ -256,7 +356,23 @@ export default class FaircopyPlugin extends Plugin {
       return;
     }
     if (typeof editor.replaceSelection !== 'function') return;
-    let formatted = this.formatText(selection);
+    const opts = this.formatOptions();
+    const hasNewline = selection.includes('\n') || selection.includes('\r');
+    if (!hasNewline) {
+      const lead = selection.match(/^[ \t]*/)[0];
+      const trail = selection.match(/[ \t]*$/)[0];
+      const inner = selection.slice(lead.length, selection.length - trail.length);
+      if (!inner) return;
+      let formatted = formatBody(inner, opts);
+      if (formatted.endsWith('\n')) formatted = formatted.slice(0, -1);
+      editor.replaceSelection(lead + formatted + trail);
+      return;
+    }
+    // Format selection directly as body text so `---` horizontal rules inside a
+    // selection are never mistaken for YAML frontmatter.
+    let formatted = formatBody(selection, opts);
+    formatted = formatTables(formatted, opts);
+    formatted = formatFootnotes(formatted, opts);
     if (!selection.endsWith('\n') && !selection.endsWith('\r') && formatted.endsWith('\n')) {
       formatted = formatted.slice(0, -1);
     }
@@ -283,11 +399,13 @@ export default class FaircopyPlugin extends Plugin {
   }
 
   isIgnored(path) {
+    const target = normalizePath(path);
+    if (!target) return false;
     const list = Array.isArray(this.settings.ignoredPaths) ? this.settings.ignoredPaths : [];
     return list.some((prefix) => {
-      if (!prefix) return false;
-      const normalized = prefix.endsWith('/') ? prefix : `${prefix}/`;
-      return path === prefix || path.startsWith(normalized);
+      const entry = normalizePath(prefix);
+      if (!entry) return false;
+      return target === entry || target.startsWith(`${entry}/`);
     });
   }
 
@@ -353,7 +471,7 @@ export default class FaircopyPlugin extends Plugin {
       new Notice(s.noticeNoActiveNote);
       return;
     }
-    let path = active.path;
+    let path = normalizePath(active.path);
     if (kind === 'folder') {
       const folder = active.parent;
       const isRoot = !folder
@@ -362,10 +480,11 @@ export default class FaircopyPlugin extends Plugin {
         new Notice(s.noticeCannotIgnoreRoot);
         return;
       }
-      path = `${folder.path}/`;
+      path = `${normalizePath(folder.path)}/`;
     }
+    const targetNorm = normalizePath(path);
     const list = Array.isArray(this.settings.ignoredPaths) ? [...this.settings.ignoredPaths] : [];
-    const index = list.indexOf(path);
+    const index = list.findIndex((entry) => normalizePath(entry) === targetNorm);
     if (index >= 0) {
       list.splice(index, 1);
       new Notice(s.noticeUnignored(path));
@@ -395,8 +514,9 @@ export default class FaircopyPlugin extends Plugin {
   transformBody(editor, transform) {
     if (!editor) return false;
     const text = editor.getValue();
-    const { yaml, body, leadingBlankAfterYaml } = F.splitFrontmatter(text);
-    const changed = this.applyText(editor, text, F.joinFrontmatter(yaml, transform(body), leadingBlankAfterYaml));
+    const { yaml, body, hasYaml, leadingBlankAfterYaml, closeDelim, bom } = splitFrontmatter(text);
+    const next = joinFrontmatter(yaml, transform(body), leadingBlankAfterYaml, hasYaml, closeDelim, bom);
+    const changed = this.applyText(editor, text, next);
     if (!changed) new Notice(t().noticeNoChanges);
     return changed;
   }
@@ -405,21 +525,25 @@ export default class FaircopyPlugin extends Plugin {
     if (!editor) return;
     const s = t();
     const text = editor.getValue();
-    const { yaml, body, hasYaml, leadingBlankAfterYaml } = F.splitFrontmatter(text);
+    const { yaml, body, hasYaml, leadingBlankAfterYaml, closeDelim, bom } = splitFrontmatter(text);
     if (!hasYaml) {
       new Notice(s.noticeNoFrontmatter);
       return;
     }
-    const h1 = (body.match(/^# +(.+?)\s*#*\s*$/m) || [])[1];
-    const next = F.joinFrontmatter(this.formatYaml(yaml, undefined, h1), body, leadingBlankAfterYaml);
+    const h1 = firstH1(body);
+    const next = joinFrontmatter(this.formatYaml(yaml, undefined, h1), body, leadingBlankAfterYaml, true, closeDelim, bom);
     if (!this.applyText(editor, text, next)) new Notice(s.noticeNoChanges);
   }
 
   shiftHeading(editor, delta) {
     if (!editor) return;
     const cursor = editor.getCursor();
+    if (this.inFencedBody(editor, cursor.line)) {
+      new Notice(t().noticeNotHeading);
+      return;
+    }
     const line = editor.getLine(cursor.line);
-    const next = F.shiftHeadingLine(line, delta);
+    const next = shiftHeadingLine(line, delta);
     if (next === line) {
       new Notice(t().noticeNotHeading);
       return;
@@ -431,23 +555,44 @@ export default class FaircopyPlugin extends Plugin {
   formatTables(editor) {
     if (!editor) return;
     const before = editor.getValue();
-    if (!this.applyText(editor, before, F.formatTables(before, this.formatOptions()))) {
+    const { yaml, body, hasYaml, leadingBlankAfterYaml, closeDelim, bom } = splitFrontmatter(before);
+    const next = joinFrontmatter(yaml, formatTables(body, this.formatOptions()), leadingBlankAfterYaml, hasYaml, closeDelim, bom);
+    if (!this.applyText(editor, before, next)) {
       new Notice(t().noticeTablesUnchanged);
     }
   }
 
   insertFootnote(editor) {
     if (!editor) return;
-    const text = editor.getValue();
-    const ids = [...text.matchAll(/\[\^(\d+)\]/g)].map((match) => Number(match[1]));
-    const next = ids.length ? Math.max(...ids) + 1 : 1;
+    const before = editor.getValue();
+    const { body } = splitFrontmatter(before);
+    const numericIds = [];
+    for (const id of collectFootnoteRefs(body)) {
+      if (/^\d+$/.test(id)) numericIds.push(Number(id));
+    }
+    const bodyLines = body.split('\n');
+    const protectedKinds = computeProtectedLines(bodyLines);
+    for (let i = 0; i < bodyLines.length; i += 1) {
+      if (protectedKinds[i] !== null) continue;
+      const defMatch = bodyLines[i].match(/^\[\^(\d+)\]:/);
+      if (defMatch) numericIds.push(Number(defMatch[1]));
+    }
+    const next = numericIds.length ? Math.max(...numericIds) + 1 : 1;
     const cursor = editor.getCursor();
-    editor.replaceRange(`[^${next}]`, cursor);
-    const lastLine = editor.lineCount() - 1;
-    const lastText = editor.getLine(lastLine);
-    const insertAt = { line: lastLine, ch: lastText.length };
-    editor.replaceRange(`\n\n[^${next}]: `, insertAt);
-    editor.setCursor({ line: lastLine + 2, ch: `[^${next}]: `.length });
+    const lines = before.split('\n');
+    let offset = 0;
+    for (let i = 0; i < cursor.line; i += 1) offset += lines[i].length + 1;
+    offset += cursor.ch;
+
+    const withRef = `${before.slice(0, offset)}[^${next}]${before.slice(offset)}`;
+    const trimmed = withRef.replace(/\n+$/, '');
+    const lastLine = trimmed.split('\n').pop() || '';
+    const sep = /^\[\^[^\]\s]+\]:/.test(lastLine) ? '\n' : '\n\n';
+    const defPrefix = `[^${next}]: `;
+    const after = `${trimmed}${sep}${defPrefix}`;
+    this.applyText(editor, before, after);
+    const afterLines = after.split('\n');
+    editor.setCursor({ line: afterLines.length - 1, ch: defPrefix.length });
   }
 
   editorFromView(view) {
@@ -462,45 +607,64 @@ export default class FaircopyPlugin extends Plugin {
   // and typing rules see IME-committed text instead of keydown 'Process'.
   buildEditorExtensions() {
     const run = (handler) => (view) => {
-      if (view.composing) return false;
+      if (view.composing || !this.settings.typingHelper) return false;
       const editor = this.editorFromView(view);
       return editor ? Boolean(handler(editor)) : false;
     };
     const keys = keymap.of([
       {
         key: 'Tab',
-        run: run((editor) => (this.settings.typingHelper && this.handleCodeTab(editor))
+        run: run((editor) => this.handleCodeTab(editor)
           || this.handleTableTab(editor, false)
           || this.handleListTab(editor, false)
-          || (this.settings.typingHelper && this.handleTabout(editor))),
+          || this.handleTabout(editor)),
       },
       {
         key: 'Shift-Tab',
         run: run((editor) => this.handleTableTab(editor, true) || this.handleListTab(editor, true)),
       },
       {
-        key: 'Mod-a',
-        run: run((editor) => this.settings.typingHelper && this.selectInlineCode(editor)),
-      },
-      {
         key: 'Enter',
-        run: run((editor) => (this.settings.typingHelper && this.handleCodeEnter(editor))
+        run: run((editor) => this.handleCodeEnter(editor)
           || this.handleTableEnter(editor)
           || this.handleListEnter(editor)),
       },
       {
         key: 'Backspace',
-        run: run((editor) => this.settings.typingHelper && this.handleBackspace(editor)),
+        run: run((editor) => this.handleBackspace(editor)),
       },
     ]);
     const ime = EditorView.domEventHandlers({
-      compositionstart: (event, view) => {
+      compositionstart: (_event, view) => {
         const sel = view.state.selection.main;
-        this._imeWrap = sel.empty ? null : { from: sel.from, text: view.state.sliceDoc(sel.from, sel.to), at: Date.now() };
+        view.dispatch({
+          effects: imeEffect.of({
+            composing: true,
+            wrap: sel.empty ? null : { from: sel.from, text: view.state.sliceDoc(sel.from, sel.to), at: Date.now() },
+          }),
+        });
+        return false;
+      },
+      compositionend: (_event, view) => {
+        const cur = view.state.field(imeField, false);
+        view.dispatch({
+          effects: imeEffect.of({ composing: false, wrap: cur ? cur.wrap : null }),
+        });
+        setTimeout(() => {
+          try {
+            if (view.dom && !view.dom.isConnected) return;
+            const latest = view.state.field(imeField, false);
+            if (latest && !latest.composing && latest.wrap) {
+              view.dispatch({ effects: imeEffect.of({ composing: false, wrap: null }) });
+            }
+          } catch {
+            // view already destroyed
+          }
+        }, 100);
         return false;
       },
     });
-    return [Prec.highest(keys), ime, EditorState.transactionFilter.of((tr) => this.filterTyping(tr))];
+    return [imeField, Prec.highest(keys), ime, EditorState.transactionFilter.of((tr) => this.filterTyping(tr))];
   }
 
   filterTyping(tr) {
@@ -508,8 +672,9 @@ export default class FaircopyPlugin extends Plugin {
     const isInput = tr.isUserEvent('input.type');
     const isDelete = tr.isUserEvent('delete.backward');
     if (!isInput && !isDelete) return tr;
+    const isCompose = isInput && tr.isUserEvent('input.type.compose');
     const changes = [];
-    tr.changes.iterChanges((fromA, toA, fromB, toB, inserted) => changes.push({ fromA, toA, text: inserted.toString() }));
+    tr.changes.iterChanges((fromA, toA, _fromB, _toB, inserted) => changes.push({ fromA, toA, text: inserted.toString() }));
     if (changes.length !== 1) return tr;
     const { fromA, toA, text } = changes[0];
     const state = tr.startState;
@@ -519,72 +684,82 @@ export default class FaircopyPlugin extends Plugin {
       if (!this.settings.typingHelper || text !== '' || toA - fromA !== 1 || !sel.empty) return tr;
       const close = PAIRS[state.sliceDoc(fromA, toA)];
       if (close && state.sliceDoc(toA, toA + close.length) === close) {
-        return { changes: { from: fromA, to: toA + close.length }, selection: { anchor: fromA }, userEvent: 'delete.backward' };
+        return {
+          changes: { from: fromA, to: toA + close.length },
+          selection: { anchor: fromA },
+          userEvent: 'delete.backward',
+          scrollIntoView: tr.scrollIntoView,
+          effects: tr.effects,
+        };
       }
       return tr;
     }
 
-    const wrap = this._imeWrap;
-    if (wrap && Date.now() - wrap.at > 10000) this._imeWrap = null;
-    if (wrap && this._imeWrap && fromA === wrap.from && this.settings.typingHelper) {
+    const line = state.doc.lineAt(fromA);
+    const ch = fromA - line.from;
+    const beforeText = line.text.slice(0, ch);
+    const afterText = line.text.slice(ch);
+    const inProtected = () => insideCode(docLinesBefore(state.doc, line.number), beforeText, afterText);
+
+    const imeState = state.field(imeField, false);
+    const wrap = imeState && imeState.wrap && Date.now() - imeState.wrap.at <= 10000 ? imeState.wrap : null;
+    if (wrap && fromA === wrap.from && this.settings.typingHelper) {
       const close = [...text].length === 1 ? PAIRS[text] : null;
-      if (close) {
-        this._imeWrap = null;
+      if (close && !inProtected()) {
         const anchor = fromA + text.length;
         return {
           changes: { from: fromA, to: toA, insert: text + wrap.text + close },
           selection: { anchor, head: anchor + wrap.text.length },
           userEvent: 'input.type',
+          scrollIntoView: tr.scrollIntoView,
+          effects: [...tr.effects, imeEffect.of({ composing: false, wrap: null })],
         };
       }
-      if (fromA !== toA || text === '') return tr;
-      this._imeWrap = null;
     }
 
+    // Never interfere with active IME composition (e.g. pinyin letters after digits).
+    if (isCompose) return tr;
+
     if ([...text].length !== 1) return tr;
-    const line = state.doc.lineAt(fromA);
-    const previous = [];
-    const inCode = () => {
-      for (let n = 1; n < line.number; n += 1) previous.push(state.doc.line(n).text);
-      return insideCode(previous, line.text.slice(0, fromA - line.from));
-    };
 
     if (!sel.empty && fromA === sel.from && toA === sel.to) {
       const close = this.settings.typingHelper ? PAIRS[text] : null;
-      if (!close || inCode()) return tr;
+      if (!close || inProtected()) return tr;
       const inner = state.sliceDoc(sel.from, sel.to);
       const anchor = sel.from + text.length;
       return {
         changes: { from: sel.from, to: sel.to, insert: text + inner + close },
         selection: { anchor, head: anchor + inner.length },
         userEvent: 'input.type',
+        scrollIntoView: tr.scrollIntoView,
+        effects: tr.effects,
       };
     }
     if (fromA !== toA) return tr;
 
-    const ch = fromA - line.from;
-    const beforeText = line.text.slice(0, ch);
     let edit = this.settings.typingHelper
-      ? computeTypingEdit(beforeText, line.text.slice(ch), text)
+      ? computeTypingEdit(beforeText, afterText, text)
       : null;
     if (!edit && this.settings.digitLetterSpace
       && needDigitLetterSpace(beforeText, text, this.settings.spaceExceptions)) {
       edit = { deleteBefore: 0, deleteAfter: 0, insert: ' ' + text, cursor: 2 };
     }
-    if (!edit || inCode()) return tr;
+    if (!edit || inProtected()) return tr;
     const from = fromA - edit.deleteBefore;
     return {
       changes: { from, to: fromA + edit.deleteAfter, insert: edit.insert },
       selection: { anchor: from + edit.cursor },
       userEvent: 'input.type',
+      scrollIntoView: tr.scrollIntoView,
+      effects: tr.effects,
     };
   }
 
   inFencedBody(editor, lineNo) {
     let fence = null;
-    for (let i = 0; i < lineNo; i += 1) fence = F.nextFenceState(fence, editor.getLine(i));
+    for (let i = 0; i < lineNo; i += 1) fence = nextFenceState(fence, editor.getLine(i));
     if (!fence) return false;
-    return F.nextFenceState(fence, editor.getLine(lineNo) ?? '') !== null;
+    return nextFenceState(fence, editor.getLine(lineNo) ?? '') !== null;
   }
 
   inlineCodeSpan(line, ch) {
@@ -626,20 +801,10 @@ export default class FaircopyPlugin extends Plugin {
     return true;
   }
 
-  selectInlineCode(editor) {
-    if (typeof editor.setSelection !== 'function') return false;
-    const cursor = editor.getCursor();
-    const span = this.inlineCodeSpan(editor.getLine(cursor.line) ?? '', cursor.ch);
-    if (!span) return false;
-    const selected = typeof editor.getSelection === 'function' ? editor.getSelection() : '';
-    const line = editor.getLine(cursor.line);
-    if (selected && selected === line.slice(span.from, span.to)) return false;
-    editor.setSelection({ line: cursor.line, ch: span.from }, { line: cursor.line, ch: span.to });
-    return true;
-  }
-
   handleTabout(editor) {
+    if (typeof editor.somethingSelected === 'function' && editor.somethingSelected()) return false;
     const cursor = editor.getCursor();
+    if (this.inFencedBody(editor, cursor.line)) return false;
     const line = editor.getLine(cursor.line) ?? '';
     const next = line[cursor.ch];
     const closers = new Set([')', ']', '}', '>', '」', '』', '”', '’', '》', '）']);
@@ -654,9 +819,11 @@ export default class FaircopyPlugin extends Plugin {
     if (event.defaultPrevented || !editor || !this.settings.typingHelper) return;
     const clipboard = event.clipboardData;
     if (!clipboard || typeof clipboard.getData !== 'function') return;
+    // Leave rich HTML and file/image pastes to Obsidian's built-in handler.
+    if ((clipboard.files && clipboard.files.length > 0) || clipboard.getData('text/html')) return;
     const original = clipboard.getData('text/plain');
     if (!original || this.cursorInCode(editor)) return;
-    let text = original.replace(/\.{3,}/g, '…').replace(/。{2,}/g, '。').replace(/，{2,}/g, '，');
+    let text = cleanPastedPunctuation(original);
     text = this.smartPasteText(editor, text);
     if (text === original) return;
     event.preventDefault();
@@ -671,11 +838,10 @@ export default class FaircopyPlugin extends Plugin {
     if (cursor.ch !== line.length) return text;
     const LIST = /^(\s*)([-*+] \[.\]|[-*+]|\d+\.)\s/;
     const listMatch = line.match(LIST);
-    const quoteMatch = listMatch ? null : line.match(/^(\s*)(>+)(\s)?/);
+    const quoteMatch = listMatch ? null : line.match(/^(\s*)((?:>[ \t]*)+)/);
     if (!listMatch && !quoteMatch) return text;
-    const m = listMatch || quoteMatch;
-    const prefix = m[1] + m[2] + ' ';
-    const indent = m[1];
+    const indent = (listMatch || quoteMatch)[1];
+    const rawMarker = listMatch ? listMatch[2] : quoteMatch[2].trimEnd();
     const unit = this.indentUnit();
     const lines = text.replace(/\r\n?/g, '\n').split('\n');
     let min = Infinity;
@@ -686,13 +852,20 @@ export default class FaircopyPlugin extends Plugin {
       if (LIST.test(l) || /^\s*$/.test(l)) continue;
       if (l.match(/^\s*/)[0].length < min + 2) { pasteList = false; break; }
     }
+    let currentMarker = listMatch && /^[-*+] \[.\]$/.test(rawMarker)
+      ? `${rawMarker[0]} [ ]`
+      : rawMarker;
     return lines.map((l, i) => {
-      let tText = l.substring(min).replace(/\t/g, unit);
+      const tText = l.substring(min).replace(/\t/g, unit);
       if (pasteList && listMatch) {
         if (i === 0) return tText.replace(/^([-*+] \[.\]|[-*+]|\d+\.)\s/, '');
         return indent + tText;
       }
-      return i === 0 ? tText : prefix + tText;
+      if (i === 0) return tText;
+      if (listMatch && /^\d+\.$/.test(currentMarker)) {
+        currentMarker = nextListMarker(currentMarker);
+      }
+      return `${indent}${currentMarker} ${tText}`;
     }).join('\n');
   }
 
@@ -700,10 +873,11 @@ export default class FaircopyPlugin extends Plugin {
     if (typeof editor.somethingSelected === 'function' && editor.somethingSelected()) return false;
     const cursor = editor.getCursor();
     const n = cursor.line;
+    if (this.inFencedBody(editor, n)) return false;
     const line = editor.getLine(n) ?? '';
     if (cursor.ch !== line.length) return false;
     const listEmpty = line.match(/^\s*([-*+]|\d+\.) $/);
-    const quoteEmpty = line.match(/^(\s*)(>+) ?$/);
+    const quoteEmpty = line.match(/^(\s*)((?:>[ \t]*)+)$/);
     if (!listEmpty && !quoteEmpty) return false;
     const prev = n > 0 ? editor.getLine(n - 1) : null;
     const lineEnd = { line: n, ch: line.length };
@@ -717,40 +891,59 @@ export default class FaircopyPlugin extends Plugin {
     };
     if (quoteEmpty) {
       const ind = quoteEmpty[1];
-      const level = quoteEmpty[2].length;
+      const markers = quoteEmpty[2].match(/>/g) || [];
+      const level = markers.length;
       if (level > 1) {
-        const pm = prev !== null ? prev.match(/^(\s*)(>+) ?$/) : null;
-        const lower = ind + '>'.repeat(level - 1) + ' ';
-        if (pm && pm[1] === ind && pm[2].length === level) {
-          const ins = lower + '\n' + lower;
+        const spaced = quoteEmpty[2].includes('> >');
+        const lower = ind + (spaced ? '> '.repeat(level - 1) : `${'>'.repeat(level - 1)} `);
+        const pm = prev !== null ? prev.match(/^(\s*)((?:>[ \t]*)+)$/) : null;
+        if (pm && pm[1] === ind && (pm[2].match(/>/g) || []).length === level) {
+          const ins = `${lower}\n${lower}`;
           editor.replaceRange(ins, { line: n - 1, ch: 0 }, lineEnd);
           editor.setCursor({ line: n, ch: lower.length });
-        } else clearLine(lower);
-      } else if (prev !== null && /^\s*>+/.test(prev)) joinPrev();
-      else clearLine();
+        } else {
+          clearLine(lower);
+        }
+      } else if (prev !== null && /^\s*>+/.test(prev)) {
+        joinPrev();
+      } else {
+        clearLine();
+      }
       return true;
     }
+
+    const shouldJoin = prev !== null && /^\s*([-*+]|\d+\.)\s/.test(prev);
     const num = line.match(/^(\s*)(\d+)\.\s/);
     if (num) {
       let expected = Number(num[2]) + 1;
+      const renumbered = [];
+      let lastK = n;
       for (let k = n + 1; k < editor.lineCount(); k += 1) {
         const lineText = editor.getLine(k);
         const nm = lineText.match(/^(\s*)(\d+)\.\s/);
         if (!nm || nm[1] !== num[1] || Number(nm[2]) !== expected) break;
-        editor.replaceRange(`${nm[1]}${expected - 1}. `, { line: k, ch: 0 }, { line: k, ch: nm[0].length });
+        renumbered.push(`${nm[1]}${expected - 1}. ${lineText.slice(nm[0].length)}`);
+        lastK = k;
         expected += 1;
       }
+      if (renumbered.length > 0) {
+        // Apply deletion + renumbering in one edit so a single Undo reverts everything.
+        const fromPos = shouldJoin ? { line: n - 1, ch: prev.length } : { line: n, ch: 0 };
+        const toPos = { line: lastK, ch: editor.getLine(lastK).length };
+        editor.replaceRange(`\n${renumbered.join('\n')}`, fromPos, toPos);
+        editor.setCursor(shouldJoin ? { line: n - 1, ch: prev.length } : { line: n, ch: 0 });
+        return true;
+      }
     }
-    if (prev !== null && /^\s*([-*+]|\d+\.)\s/.test(prev)) joinPrev();
+    if (shouldJoin) joinPrev();
     else clearLine();
     return true;
   }
 
   cursorInCode(editor) {
     const cursor = editor.getCursor();
-    const previous = [];
-    for (let i = 0; i < cursor.line; i += 1) previous.push(editor.getLine(i));
-    return insideCode(previous, (editor.getLine(cursor.line) ?? '').slice(0, cursor.ch));
+    const line = editor.getLine(cursor.line) ?? '';
+    return insideCode(editorLinesBefore(editor, cursor.line), line.slice(0, cursor.ch), line.slice(cursor.ch));
   }
 
   indentUnit() {
@@ -761,7 +954,9 @@ export default class FaircopyPlugin extends Plugin {
   }
 
   handleListTab(editor, outdent) {
+    if (typeof editor.somethingSelected === 'function' && editor.somethingSelected()) return false;
     const cursor = editor.getCursor();
+    if (this.inFencedBody(editor, cursor.line)) return false;
     const line = editor.getLine(cursor.line);
     const match = line.match(/^(\s*)([-*+]|\d+\.)\s+/);
     if (!match) return false;
@@ -781,88 +976,136 @@ export default class FaircopyPlugin extends Plugin {
   }
 
   handleListEnter(editor) {
+    if (typeof editor.somethingSelected === 'function' && editor.somethingSelected()) return false;
     const cursor = editor.getCursor();
+    if (this.inFencedBody(editor, cursor.line)) return false;
     const line = editor.getLine(cursor.line);
-    const task = line.match(/^(\s*)([-*+])\s+(\[[ xX]\])\s+(.*)$/);
+    const task = line.match(/^(\s*[-*+]\s+\[[ xX]\]\s+)(.*)$/);
     if (task) {
-      if (task[4].trim() === '') {
-        editor.setLine(cursor.line, task[1]);
-        editor.setCursor({ line: cursor.line, ch: task[1].length });
+      if (cursor.ch < task[1].length) return false;
+      const parts = task[1].match(/^(\s*)([-*+])\s+/);
+      if (task[2].trim() === '') {
+        editor.setLine(cursor.line, parts[1]);
+        editor.setCursor({ line: cursor.line, ch: parts[1].length });
         return true;
       }
-      editor.replaceRange(`\n${task[1]}${task[2]} [ ] `, cursor);
-      editor.setCursor({ line: cursor.line + 1, ch: `${task[1]}${task[2]} [ ] `.length });
+      const nextPrefix = `${parts[1]}${parts[2]} [ ] `;
+      editor.replaceRange(`\n${nextPrefix}`, cursor);
+      editor.setCursor({ line: cursor.line + 1, ch: nextPrefix.length });
       return true;
     }
 
     const match = line.match(/^(\s*)([-*+]|\d+\.)(\s+)(.*)$/);
     if (!match) return false;
+    const markerEnd = match[1].length + match[2].length + match[3].length;
+    if (cursor.ch < markerEnd) return false;
     if (match[4].trim() === '') {
       editor.setLine(cursor.line, match[1]);
       editor.setCursor({ line: cursor.line, ch: match[1].length });
       return true;
     }
-    const marker = F.nextListMarker(match[2]);
+    const marker = nextListMarker(match[2]);
     editor.replaceRange(`\n${match[1]}${marker} `, cursor);
     editor.setCursor({ line: cursor.line + 1, ch: `${match[1]}${marker} `.length });
     return true;
   }
 
   handleTableTab(editor, outdent) {
+    if (typeof editor.somethingSelected === 'function' && editor.somethingSelected()) return false;
     const cursor = editor.getCursor();
+    if (this.inFencedBody(editor, cursor.line)) return false;
     const line = editor.getLine(cursor.line);
     if (!isTableLine(line)) return false;
-    const pipes = F.pipePositions(line);
+    const starts = tableCellStarts(line);
+    if (starts.length === 0) return false;
 
-    if (outdent) {
-      const previous = [...pipes].reverse().find((position) => position < cursor.ch);
-      if (previous === undefined) return false;
-      editor.setCursor({ line: cursor.line, ch: cellStart(line, previous) });
-      return true;
+    let currentIdx = 0;
+    for (let i = 0; i < starts.length; i += 1) {
+      if (starts[i] < cursor.ch) currentIdx = i;
     }
 
-    const next = pipes.find((position) => position > cursor.ch);
-    if (next === undefined) {
-      const nextLine = cursor.line + 1 < editor.lineCount() ? editor.getLine(cursor.line + 1) : '';
-      if (isTableLine(nextLine)) {
-        const nextPipes = F.pipePositions(nextLine);
-        if (nextPipes.length >= 2) {
-          editor.setCursor({ line: cursor.line + 1, ch: cellStart(nextLine, nextPipes[0]) });
+    if (outdent) {
+      if (currentIdx > 0) {
+        editor.setCursor({ line: cursor.line, ch: cellStart(line, starts[currentIdx - 1]) });
+        return true;
+      }
+      let prevLineNo = cursor.line - 1;
+      if (prevLineNo >= 0 && isTableSeparatorRow(editor.getLine(prevLineNo)) && prevLineNo - 1 >= 0 && isTableLine(editor.getLine(prevLineNo - 1))) {
+        prevLineNo -= 1;
+      }
+      if (prevLineNo >= 0 && isTableLine(editor.getLine(prevLineNo))) {
+        const prevLine = editor.getLine(prevLineNo);
+        const prevStarts = tableCellStarts(prevLine);
+        if (prevStarts.length > 0) {
+          editor.setCursor({ line: prevLineNo, ch: cellStart(prevLine, prevStarts[prevStarts.length - 1]) });
           return true;
         }
       }
-      const columnCount = Math.max(2, pipes.length - 1);
-      const newRow = `|${'  |'.repeat(columnCount)}`;
-      editor.replaceRange(`\n${newRow}`, { line: cursor.line, ch: line.length });
-      editor.setCursor({ line: cursor.line + 1, ch: 2 });
+      return false;
+    }
+
+    const nextPipe = starts.find((position) => position > cursor.ch);
+    if (nextPipe !== undefined) {
+      editor.setCursor({ line: cursor.line, ch: cellStart(line, nextPipe) });
       return true;
     }
-    editor.setCursor({ line: cursor.line, ch: cellStart(line, next) });
+
+    let nextLineNo = cursor.line + 1;
+    if (nextLineNo < editor.lineCount() && isTableSeparatorRow(editor.getLine(nextLineNo)) && nextLineNo + 1 < editor.lineCount() && isTableLine(editor.getLine(nextLineNo + 1))) {
+      nextLineNo += 1;
+    }
+    const nextLine = nextLineNo < editor.lineCount() ? editor.getLine(nextLineNo) : '';
+    if (isTableLine(nextLine)) {
+      const nextStarts = tableCellStarts(nextLine);
+      if (nextStarts.length > 0) {
+        editor.setCursor({ line: nextLineNo, ch: cellStart(nextLine, nextStarts[0]) });
+        return true;
+      }
+    }
+    const indent = (line.match(/^[ \t]*/) || [''])[0];
+    const columnCount = Math.max(2, starts.length);
+    const newRow = `${indent}|${'  |'.repeat(columnCount)}`;
+    editor.replaceRange(`\n${newRow}`, { line: cursor.line, ch: line.length });
+    editor.setCursor({ line: cursor.line + 1, ch: indent.length + 2 });
     return true;
   }
 
   handleTableEnter(editor) {
+    if (typeof editor.somethingSelected === 'function' && editor.somethingSelected()) return false;
     const cursor = editor.getCursor();
+    if (this.inFencedBody(editor, cursor.line)) return false;
     const line = editor.getLine(cursor.line);
     if (!isTableLine(line)) return false;
 
-    const pipes = F.pipePositions(line);
-    const cellIndex = Math.max(0, pipes.filter((position) => position < cursor.ch).length - 1);
+    const starts = tableCellStarts(line);
+    let cellIndex = 0;
+    for (let i = 0; i < starts.length; i += 1) {
+      if (starts[i] < cursor.ch) cellIndex = i;
+    }
     const nextLine = cursor.line + 1 < editor.lineCount() ? editor.getLine(cursor.line + 1) : '';
 
     if (isTableLine(nextLine)) {
-      const nextPipes = F.pipePositions(nextLine);
-      const target = nextPipes[Math.min(cellIndex, nextPipes.length - 1)];
+      const nextStarts = tableCellStarts(nextLine);
+      const target = nextStarts[Math.min(cellIndex, nextStarts.length - 1)];
       if (target !== undefined) {
         editor.setCursor({ line: cursor.line + 1, ch: cellStart(nextLine, target) });
         return true;
       }
     }
 
-    const columnCount = Math.max(2, pipes.length - 1);
-    const newRow = `|${'  |'.repeat(columnCount)}`;
+    // Pressing Enter on an empty last table row exits the table cleanly.
+    const cells = parseTableRow(line);
+    if (!isTableSeparatorRow(line) && cells.length > 0 && cells.every((cell) => cell === '')) {
+      editor.setLine(cursor.line, '');
+      editor.setCursor({ line: cursor.line, ch: 0 });
+      return true;
+    }
+
+    const indent = (line.match(/^[ \t]*/) || [''])[0];
+    const columnCount = Math.max(2, starts.length);
+    const newRow = `${indent}|${'  |'.repeat(columnCount)}`;
     editor.replaceRange(`\n${newRow}`, { line: cursor.line, ch: line.length });
-    editor.setCursor({ line: cursor.line + 1, ch: 2 });
+    editor.setCursor({ line: cursor.line + 1, ch: indent.length + 2 });
     return true;
   }
 
@@ -871,29 +1114,44 @@ export default class FaircopyPlugin extends Plugin {
     return match ? match[1].length : -1;
   }
 
+  isListBlockBoundary(line, indent) {
+    const raw = String(line ?? '');
+    if (raw.trim() === '') return true;
+    if (nextFenceState(null, raw) !== null) return true;
+    if (/^\s{0,3}(?:#{1,6}(?:\s|$)|>|\[\^[^\]\s]+\]:)/.test(raw)) return true;
+    if (isThematicBreak(raw) || isTableLine(raw)) return true;
+    const leading = (raw.match(/^[ \t]*/) || [''])[0].length;
+    return leading <= indent;
+  }
+
   listBlockEnd(lines, index, indent) {
     let end = index + 1;
     while (end < lines.length) {
       const nextIndent = this.listItemIndent(lines[end]);
       if (nextIndent >= 0 && nextIndent <= indent) break;
-      if (nextIndent < 0 && lines[end].trim() === '') break;
+      if (nextIndent < 0 && this.isListBlockBoundary(lines[end], indent)) break;
       end += 1;
     }
     return end;
   }
 
   findListSibling(lines, index, direction, indent) {
-    for (let i = index + direction; i >= 0 && i < lines.length; i += direction) {
-      const nextIndent = this.listItemIndent(lines[i]);
+    const start = direction > 0 ? this.listBlockEnd(lines, index, indent) : index - 1;
+    for (let i = start; i >= 0 && i < lines.length; i += direction) {
+      const line = lines[i];
+      if (line.trim() === '') return -1;
+      const nextIndent = this.listItemIndent(line);
       if (nextIndent === indent) return i;
       if (nextIndent >= 0 && nextIndent < indent) return -1;
+      if (nextIndent < 0 && this.isListBlockBoundary(line, indent)) return -1;
     }
     return -1;
   }
 
   moveListItem(editor, direction) {
-    const lines = editor.getValue().split('\n');
     const cursor = editor.getCursor();
+    if (this.inFencedBody(editor, cursor.line)) return false;
+    const lines = editor.getValue().split('\n');
     const indent = this.listItemIndent(lines[cursor.line]);
     if (indent < 0) return false;
     const start = cursor.line;
@@ -930,11 +1188,14 @@ export default class FaircopyPlugin extends Plugin {
     const cursor = editor.getCursor();
     const line = editor.getLine(cursor.line) ?? '';
     const esc = (id) => id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const def = line.match(/^\[\^([^\]\s]+)\]:/);
+    const lines = editor.getValue().split('\n');
+    const protectedKinds = computeProtectedLines(lines);
+    const def = protectedKinds[cursor.line] === null ? line.match(/^\[\^([^\]\s]+)\]:/) : null;
     if (def) {
       const ref = new RegExp(`\\[\\^${esc(def[1])}\\](?!:)`);
-      for (let i = 0; i < editor.lineCount(); i += 1) {
-        const text = editor.getLine(i);
+      for (let i = 0; i < lines.length; i += 1) {
+        if (protectedKinds[i] !== null) continue;
+        const text = lines[i];
         const m = text.match(ref);
         if (m && !(m.index === 0 && /^\[\^[^\]]+\]:/.test(text))) {
           editor.setCursor({ line: i, ch: m.index + m[0].length });
@@ -944,12 +1205,13 @@ export default class FaircopyPlugin extends Plugin {
       new Notice(s.noticeFootnoteNoRef);
       return;
     }
-    const id = this.footnoteRefAt(line, cursor.ch);
+    const id = protectedKinds[cursor.line] === null ? this.footnoteRefAt(line, cursor.ch) : null;
     if (id) {
       const target = new RegExp(`^\\[\\^${esc(id)}\\]:`);
-      for (let i = 0; i < editor.lineCount(); i += 1) {
-        if (target.test(editor.getLine(i))) {
-          editor.setCursor({ line: i, ch: editor.getLine(i).length });
+      for (let i = 0; i < lines.length; i += 1) {
+        if (protectedKinds[i] !== null) continue;
+        if (target.test(lines[i])) {
+          editor.setCursor({ line: i, ch: lines[i].length });
           return;
         }
       }
@@ -961,23 +1223,23 @@ export default class FaircopyPlugin extends Plugin {
 
   lintFootnotes(editor) {
     const s = t();
-    const { body } = F.splitFrontmatter(editor.getValue());
+    const { body } = splitFrontmatter(editor.getValue());
     const defs = [];
     const refs = new Set();
     let lazy = 0;
-    let fence = null;
-    for (const line of body.split('\n')) {
-      const nextFence = F.nextFenceState(fence, line);
-      const inFence = fence !== null || nextFence !== null;
-      fence = nextFence;
-      if (inFence) continue;
+    const lines = body.split('\n');
+    const protectedKinds = computeProtectedLines(lines);
+    for (let i = 0; i < lines.length; i += 1) {
+      if (protectedKinds[i] !== null) continue;
+      const line = lines[i];
       const defMatch = line.match(/^\[\^([^\]\s]+)\]:/);
       if (defMatch) {
         defs.push(defMatch[1]);
         if (/^\[\^[^\]\s]+\]:(?=\S)/.test(line)) lazy += 1;
+        for (const id of collectFootnoteRefs(line.slice(defMatch[0].length))) refs.add(id);
         continue;
       }
-      for (const m of line.matchAll(/\[\^([^\]\s]+)\](?!:)/g)) refs.add(m[1]);
+      for (const id of collectFootnoteRefs(line)) refs.add(id);
     }
     const defSet = new Set(defs);
     const missing = [...refs].filter((id) => !defSet.has(id));
